@@ -1,0 +1,23 @@
+# Dataset files and large artifacts (never commit data)
+/data/
+*.arrow-*
+*.parquet
+*.npz
+*.npy
+*.mp4
+checkpoints/
+*.pt
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Secrets
+.kaggle/
+kaggle.json
+access_token
+.env
+
+.DS_Store

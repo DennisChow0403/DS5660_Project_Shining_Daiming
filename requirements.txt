@@ -1,0 +1,9 @@
+# Data inspection (scripts/inspect_fsboard.py)
+numpy
+pandas
+pyarrow
+protobuf
+kagglehub
+gdown        # OpenFS data from Google Drive
+matplotlib   # check_openfs.py --plot
+pytest
