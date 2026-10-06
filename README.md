@@ -6,7 +6,7 @@ Pick a word, fingerspell it to your webcam, and get an overall score plus the le
 FingerCoach is a **practice aid** for ASL learners (students, hearing parents of deaf children, beginners).
 It is not a sign-language translator, and fingerspelling is only one small part of ASL.
 
-## Status (2026-10-01)
+## Status (2026-10-05)
 
 - [x] Inspected the FSboard dataset (v13): layout, metadata, two landmark shards
 - [x] Found that the **FSboard v13 landmark files are corrupted** (confirmed by a Kaggle discussion and by the OpenFS authors), see [Known issue](#known-issue-fsboard-v13-landmarks)
@@ -211,7 +211,7 @@ After any downsampling, keep at least about 2 frames per character.
 | Scoring, word level | AUROC, AUPRC, EER on synthetic negatives (substitution, deletion, insertion, swap; separate subset for confusable letters) |
 | Scoring, letter level | detection P/R/F1, localization accuracy, diagnosis accuracy |
 | Calibration | ECE, Brier score |
-| Robustness | CER and AUROC versus signing speed (0.5–1.5×), frame rate (15 vs 30), re-extracted HandLandmarker test set, self-recorded webcam set |
+| Robustness | CER and AUROC versus signing speed (0.5–1.5×), frame rate (15 vs 30), a few hundred test clips re-extracted with HandLandmarker, a small self-recorded webcam sanity check |
 | Efficiency | parameter count, CPU latency, ONNX size, browser FPS |
 
 Reference points on the FSboard test set. Letter accuracy ≈ 1 − CER.
@@ -232,14 +232,19 @@ We will report signer-level bootstrap 95% confidence intervals and a paired A-vs
 ```
 scripts/inspect_fsboard.py   # FSboard shard inspector + integrity check (no TensorFlow needed)   [done]
 scripts/check_openfs.py      # sanity checks for the OpenFS FSboard npz files                   [done]
+scripts/kaggle_run.py        # run fingercoach.train on a free Kaggle T4                        [done]
 fingercoach/
   data/preprocess.py         #   stage 1 normalize_clip + stage 2 featurize (training and server)   [done]
   data/fsboard.py            #   FSboard metadata, OpenFS reader, processed-split I/O, vocab       [done]
   data/build.py              #   python -m fingercoach.data.build -> data/processed/                [done]
-  models/                    #   conv_transformer.py (A), bigru.py (B)                            (planned)
+  data/augment.py            #   augment(landmarks, times, rng), owner Shining                    (stub: identity)
+  data/dataset.py            #   CTCDataset, length-bucketed batches, padding                      [done]
+  models/base.py, conv.py    #   CTCModel interface + conv-only baseline ("conv")                  [done]
+  models/                    #   model A "conformer", model B "bigru"                             (planned)
+  ctc.py, metrics.py         #   greedy decoding; CER (corpus and per clip), exact match          [done]
+  train.py                   #   python -m fingercoach.train                                       [done]
   scoring/                   #   CTC scoring, forced alignment, calibration                       (planned)
-  train.py, evaluate.py      #                                                                    (planned)
-tests/                       # pytest unit tests                                                  [started]
+tests/                       # pytest unit tests                                                  [done for the above]
 server/                      # FastAPI app (planned)
 web/                         # static front end with MediaPipe Tasks JS (planned)
 notebooks/                   # Kaggle notebooks (planned)
@@ -341,32 +346,50 @@ Each person also builds one model.
 | Training | training loop, CTC loss and decoding, CER/accuracy evaluation | augmentation module |
 | Model | **A**: Conv1D + Transformer | **B**: BiGRU, plus the unidirectional streaming variant |
 | Scoring | letter/word scores, forced alignment, calibration | review; integration into the API |
-| Evaluation | synthetic-negative AUROC and letter metrics, confusion analysis | robustness tests, self-recorded webcam set, latency benchmarks |
+| Evaluation | synthetic-negative AUROC and letter metrics, confusion analysis | robustness tests (speed, fps, HandLandmarker mismatch), small webcam sanity check, latency benchmarks |
 | App | agree on the API contract | browser capture and UI, FastAPI backend, ONNX export, Gradio fallback |
 | Report | data, model A, scoring | model B, deployment, UX |
 
-Interfaces to agree on first, so that work can proceed in parallel:
+Interfaces, so that work can proceed in parallel:
 
-- `preprocess(landmarks [T,21,3], handedness, fps, width, height) -> features [T', F]`
-- model: `features -> log_probs [T', V+1]`, blank = 0, alphabet in `vocab.json`
-- `score(log_probs, target) -> {score, letters: [{char, conf, status, t_start, t_end, looks_like}]}`
-- `POST /score`: JSON schema to be written in `server/README.md`
+- **Preprocessing:**
+  - `preprocess.normalize_clip(hands, fps, hand=None) -> Clip` (landmarks `[T,21,2]`, times, source_frames, hand, mirrored, scale);
+  - `preprocess.featurize(landmarks) -> [T, 84]`.
+- **Augmentation** (Shining): `augment(landmarks [T,21,2], times [T], rng) -> (landmarks, times)`. It runs between the two preprocessing stages and must never mirror.
+- **Model:**
+  - Subclass `models.base.CTCModel` and register the class in `models/__init__.py`.
+  - The forward pass is `forward(features [B,T,84], lengths [B]) -> (log_probs [B,T',60], out_lengths [B])`: log-softmax with blank = 0, tokens from `vocab.json`. Call `self.normalize(features, lengths)` first.
+  - Train it with `python -m fingercoach.train --model <name> --model-args '{...}'`.
+- **Scoring** (planned): `score(log_probs, target) -> {score, letters: [{char, conf, status, t_start, t_end, looks_like}]}`.
+- **API** (planned): `POST /score`; the JSON schema will be written in `server/README.md`.
 
 Workflow: one branch per feature, with pull requests reviewed by the other person.
 Kaggle notebooks are committed to `notebooks/`.
 Experiment results go into a shared CSV under `results/`.
 
+## Course requirements
+
+These come from the DS 5660 Final Project Instruction (local copy is gitignored).
+
+- **Compute.** The project must be feasible with free or limited cloud resources.
+  - Our design fits this: MediaPipe is a frozen feature extractor, the models are compact (about 3M parameters on 84 features per frame), and inference runs on CPU.
+  - We train on free Kaggle GPUs. Measured epoch times go into the proposal.
+- **Data.** We use a public dataset with documented provenance, license, splits, leakage, class balance and bias. We do not build our own dataset: the self-recorded webcam clips are only a small deployment sanity check of a few dozen words.
+- **Individual accountability.** Each student needs an identifiable technical contribution (a model, experiments or evaluation), not only the website or the report. Reports (`FirstName_LastName_VUID_Report.md`) and videos (`FirstName_LastName_VUID_Video.mp4`, 3–8 minutes) are individual and must differ.
+- **Deployment.** We need a working URL with real model inference and a local runnable backup. Browser camera access requires HTTPS, so we will use Hugging Face Spaces (free CPU) or a static page with in-browser ONNX inference.
+- **Gen-AI use** must be explained in both the report and the video. Log it as you go in [docs/genai_log.md](docs/genai_log.md).
+
 ## Milestones
 
-Adjust these to the course deadlines.
-
-| Weeks | Milestone | Daiming | Shining |
+| Dates (2026) | Milestone | Daiming | Shining |
 |---|---|---|---|
-| 1–2 | Data ready | download and sanity-check the OpenFS npz, upload to Kaggle, preprocessing | word lists, HandLandmarker script on test videos, webcam capture prototype |
-| 3–4 | Baselines | training harness, model A v1 | augmentation, model B v1 |
-| 5–6 | Scoring and end-to-end demo | scoring module, synthetic-negative evaluation | FastAPI and front end working with the better model |
-| 7–8 | Full experiments | full-data training, ablations, error analysis | streaming variant, robustness tests, self-recorded set, ONNX |
-| 9–10 | Report and demo | shared | shared |
+| Sep 29 – Oct 4 | Data ready (done) | dataset inspection, OpenFS checks, preprocessing, Kaggle dataset | |
+| Oct 5 – Oct 11 | Training harness | dataset, CTC training loop, metrics, conv baseline, Kaggle timing run | augmentation module, word lists, webcam capture prototype |
+| Oct 12 – **Oct 20** | **Proposal (PDF) due Oct 20** | model A v1; proposal sections on data, model and compute | model B v1; proposal sections on users, evaluation and deployment |
+| Oct 21 – Nov 8 | Scoring and end-to-end demo | scoring module, synthetic-negative evaluation | FastAPI or ONNX app end to end, HandLandmarker mismatch measurement |
+| Nov 9 – Nov 29 | Full experiments | full-data training, ablations, error analysis (A) | streaming variant, robustness tests, error analysis (B), online deployment |
+| Nov 30 – **Dec 10** | **Poster/report due Dec 10** | shared | shared |
+| Dec 11 – **Dec 15** | **Final submission due Dec 15**: URL, individual report, individual video | own report and video | own report and video |
 
 ## Responsible use
 

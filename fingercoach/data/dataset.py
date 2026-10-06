@@ -1,0 +1,100 @@
+"""PyTorch dataset, length-bucketed batching and padding for CTC training."""
+import numpy as np
+import torch
+
+from . import preprocess
+
+
+class CTCDataset(torch.utils.data.Dataset):
+    """Item i -> (features [T, NUM_FEATURES] float32, targets [L] int64, i).
+
+    `split` is a `fsboard.ProcessedSplit`; `indices` selects a subset of its
+    clips. `augment(landmarks, times, rng)` runs before `featurize`; its random
+    stream depends only on (seed, epoch, item), so DataLoader workers agree.
+    """
+
+    def __init__(self, split, tokens, indices=None, augment=None, seed=0):
+        self.split = split
+        self.indices = np.arange(len(split)) if indices is None else np.asarray(indices)
+        self.token_index = {t: i for i, t in enumerate(tokens)}
+        self.augment = augment
+        self.seed = seed
+        self.epoch = 0
+        offsets = split.offsets
+        self.lengths = (offsets[1:] - offsets[:-1])[self.indices]
+
+    def set_epoch(self, epoch):
+        self.epoch = epoch
+
+    def __len__(self):
+        return len(self.indices)
+
+    def label(self, i):
+        return str(self.split.data["labels"][self.indices[i]])
+
+    def __getitem__(self, i):
+        clip = self.split[self.indices[i]]
+        landmarks, times = clip["landmarks"], clip["times"]
+        if self.augment is not None:
+            rng = np.random.default_rng([self.seed, self.epoch, int(i)])
+            landmarks, times = self.augment(landmarks, times, rng)
+        features = torch.from_numpy(preprocess.featurize(landmarks))
+        targets = torch.tensor([self.token_index[c] for c in clip["label"]], dtype=torch.long)
+        return features, targets, i
+
+
+def collate(batch):
+    """Pad features to the longest clip; concatenate targets as F.ctc_loss expects."""
+    features, targets, index = zip(*batch)
+    return dict(
+        features=torch.nn.utils.rnn.pad_sequence(features, batch_first=True),
+        lengths=torch.tensor([len(f) for f in features]),
+        targets=torch.cat(targets),
+        target_lengths=torch.tensor([len(t) for t in targets]),
+        index=torch.tensor(index),
+    )
+
+
+class LengthBucketBatchSampler(torch.utils.data.Sampler):
+    """Batches of similar-length clips holding at most `max_frames` padded frames.
+
+    Lengths are jittered by +-10% before sorting so that batches differ between
+    epochs; batch order is shuffled. With shuffle=False batches are sorted by length.
+    """
+
+    def __init__(self, lengths, max_frames, shuffle=True, seed=0):
+        self.lengths = np.asarray(lengths)
+        self.max_frames = max_frames
+        self.shuffle = shuffle
+        self.seed = seed
+        self.epoch = 0
+        self._batches = None
+
+    def set_epoch(self, epoch):
+        self.epoch = epoch
+        self._batches = None
+
+    def batches(self):
+        if self._batches is None:
+            rng = np.random.default_rng([self.seed, self.epoch])
+            keys = self.lengths * (rng.uniform(0.9, 1.1, len(self.lengths)) if self.shuffle else 1)
+            batches, current, longest = [], [], 0
+            for i in np.argsort(keys, kind="stable"):
+                longest_if_added = max(longest, self.lengths[i])
+                if current and longest_if_added * (len(current) + 1) > self.max_frames:
+                    batches.append(current)
+                    current, longest_if_added = [], self.lengths[i]
+                current.append(int(i))
+                longest = longest_if_added
+            if current:
+                batches.append(current)
+            if self.shuffle:
+                rng.shuffle(batches)
+            self._batches = batches
+        return self._batches
+
+    def __iter__(self):
+        return iter(self.batches())
+
+    def __len__(self):
+        return len(self.batches())

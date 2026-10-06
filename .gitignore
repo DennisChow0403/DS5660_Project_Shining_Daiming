@@ -7,12 +7,17 @@
 *.mp4
 checkpoints/
 *.pt
+runs/
+build/
 
 # Python
 .venv/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+
+# Course materials (not ours to publish)
+Final Project Instruction.pdf
 
 # Secrets
 .kaggle/
