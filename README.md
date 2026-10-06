@@ -12,7 +12,8 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Found that the **FSboard v13 landmark files are corrupted** (confirmed by a Kaggle discussion and by the OpenFS authors), see [Known issue](#known-issue-fsboard-v13-landmarks)
 - [x] Downloaded the OpenFS re-extracted FSboard hand landmarks and sanity-checked them: all checks pass (see [Data plan](#data-plan))
 - [x] Preprocessing implemented and run on all splits: `data/processed/` holds 125,061 / 12,015 / 12,521 clips (train / val / test), 2.5 GB in total
-- [ ] First CTC model overfits 100 sequences (pipeline sanity check)
+- [x] Training harness. Overfit check: 100 clips reach CER 0 on CPU.
+- [x] Conv baseline on a free Kaggle T4, full train, 8 epochs: **val CER 6.5%**, exact match 46.4% (3,000-clip val subset). About 50 s per epoch; the whole run used 0.25 GPU-hours (see [Results so far](#results-so-far)).
 - [ ] Baselines A and B, scoring module, web demo
 
 ## How it works
@@ -227,6 +228,17 @@ The OpenFS row is the most relevant comparison for us: a small model from scratc
 
 We will report signer-level bootstrap 95% confidence intervals and a paired A-vs-B comparison.
 
+### Results so far
+
+Validation results use a random subset of 3,000 validation clips (seed 0). Validation and test signers are disjoint from train, and no val/test phrase occurs in train. The test split has not been used yet.
+
+| Model | Params | Training | Val CER | Val exact | Letters-only CER | Time / epoch |
+|---|---|---|---|---|---|---|
+| Conv baseline (`conv`, defaults) | 0.93M | full train, 8 epochs, Kaggle T4 | 6.5% | 46.4% | 6.8% | ~50 s (first epoch 400 s) |
+| same, rerun | 0.93M | full train, 8 epochs, BlueHive A100 40GB | 6.5% | 46.7% | 7.1% | 13 s (first epoch 18 s) |
+
+The T4 and A100 runs agree to within GPU nondeterminism. Each used about 0.56 GB of GPU memory.
+
 ## Repository layout
 
 ```
@@ -289,6 +301,33 @@ x = preprocess.featurize(clip["landmarks"])      # [T, 84] model input (apply au
 tokens = fsboard.load_vocab("data/processed/vocab.json")   # 60 tokens, CTC blank = 0
 y = fsboard.encode(clip["label"], tokens)
 ```
+
+Train:
+
+```bash
+# Local sanity check on CPU: 100 training clips should reach a CER near 0
+# (it reaches 0.003 after 30 epochs, ~4 s per epoch single-threaded).
+OMP_NUM_THREADS=1 python -m fingercoach.train --out runs/overfit100 --overfit 100 --epochs 150 \
+    --max-frames 4000 --eval-every 10
+
+# On a free Kaggle T4. This uses the weekly GPU quota (30 h; check with `kaggle quota`).
+# Outputs are downloaded to runs/kaggle/<name>/.
+python scripts/kaggle_run.py conv-baseline --wait -- --model conv --epochs 30
+```
+
+On BlueHive A100s (Daiming's account).
+- BlueHive accepts only password + Duo logins, so open an SSH master connection once in your own terminal.
+- The processed data lives in `/scratch/dzhou9/fingercoach/data/processed`.
+- Non-interactive shells there do not load modules, hence the full path to `sbatch`.
+
+```bash
+ssh -M -S ~/.ssh/cm-bluehive -fN dzhou9@bluehive3.circ.rochester.edu
+scripts/bluehive_sync.sh                       # copy the code to ~/fingercoach
+ssh -S ~/.ssh/cm-bluehive dzhou9@bluehive3.circ.rochester.edu 'cd ~/fingercoach &&
+    /sfw/rhel9-x86_64/slurm/24.05.0.b1/bin/sbatch -J conv-a100 scripts/slurm/train.sbatch conv-a100 --model conv --epochs 8'
+```
+
+Results are written to `/scratch/dzhou9/fingercoach/runs/<name>/`, and logs to `~/fingercoach/logs/`.
 
 Build results:
 
@@ -373,7 +412,8 @@ These come from the DS 5660 Final Project Instruction (local copy is gitignored)
 
 - **Compute.** The project must be feasible with free or limited cloud resources.
   - Our design fits this: MediaPipe is a frozen feature extractor, the models are compact (about 3M parameters on 84 features per frame), and inference runs on CPU.
-  - We train on free Kaggle GPUs. Measured epoch times go into the proposal.
+  - We train on free Kaggle GPUs (30 GPU-hours per week per account). Measured: the conv baseline takes about 50 s per full-train epoch on a T4, after a slower first epoch of 400 s. An 8-epoch run used 0.25 GPU-hours, so a 30-epoch run is about half an hour.
+  - Daiming also has access to A100s on the University of Rochester BlueHive cluster (SLURM). We use them to run experiments in parallel, never as a requirement: everything stays runnable on Kaggle.
 - **Data.** We use a public dataset with documented provenance, license, splits, leakage, class balance and bias. We do not build our own dataset: the self-recorded webcam clips are only a small deployment sanity check of a few dozen words.
 - **Individual accountability.** Each student needs an identifiable technical contribution (a model, experiments or evaluation), not only the website or the report. Reports (`FirstName_LastName_VUID_Report.md`) and videos (`FirstName_LastName_VUID_Video.mp4`, 3–8 minutes) are individual and must differ.
 - **Deployment.** We need a working URL with real model inference and a local runnable backup. Browser camera access requires HTTPS, so we will use Hugging Face Spaces (free CPU) or a static page with in-browser ONNX inference.
