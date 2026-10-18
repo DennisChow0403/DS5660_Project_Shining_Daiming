@@ -27,6 +27,9 @@ class ConvCTC(CTCModel):
 
     def __init__(self, num_features, vocab_size, dim=192, depth=6, kernel=11, stride=2, dropout=0.1):
         super().__init__(num_features, vocab_size)
+        if not isinstance(stride, int) or stride < 1 or depth < 0:
+            raise ValueError("stride must be a positive integer and depth nonnegative")
+        self.ctc_stride = stride if depth > 0 else 1
         self.stride = stride
         self.subsample_after = depth // 3
         self.proj = nn.Linear(num_features, dim)

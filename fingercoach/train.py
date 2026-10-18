@@ -13,6 +13,7 @@ seconds per epoch for the compute budget), best.pt / last.pt, and for the
 best checkpoint val_report.json (per collection, letters only) and val_samples.txt.
 """
 import argparse
+from dataclasses import asdict
 import json
 import math
 import os
@@ -74,6 +75,8 @@ def main():
     ap.add_argument("--data", default="data/processed", help="folder with {train,validation}.npz and vocab.json")
     ap.add_argument("--model", default="conv")
     ap.add_argument("--model-args", default="{}", help='JSON, e.g. \'{"dim": 256}\'')
+    ap.add_argument("--augmentation", choices=augmentation.MODES, default="none",
+                    help="online train-only augmentation; default preserves the baseline")
     ap.add_argument("--out", required=True)
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--lr", type=float, default=2e-3)
@@ -95,6 +98,10 @@ def main():
     amp = device.type == "cuda" and not args.no_amp
     tokens = fsboard.load_vocab(os.path.join(args.data, "vocab.json"))
     train_split = fsboard.ProcessedSplit(os.path.join(args.data, "train.npz"))
+    model_args = json.loads(args.model_args)
+    model = build_model(args.model, preprocess.NUM_FEATURES, len(tokens), **model_args)
+    # Models must declare the ceil(T / stride) output-length contract.
+    ctc_stride = model.ctc_stride
     rng = np.random.default_rng(args.seed)
     if args.overfit:
         train_idx = rng.choice(len(train_split), args.overfit, replace=False)
@@ -105,18 +112,16 @@ def main():
         val_idx = None
         if args.val_subset and args.val_subset < len(val_split):
             val_idx = np.random.default_rng(args.seed + 1).choice(len(val_split), args.val_subset, replace=False)
-        augment = augmentation.augment
-    train_ds = dataset.CTCDataset(train_split, tokens, train_idx, augment=augment, seed=args.seed)
+        augment = augmentation.Augmenter(args.augmentation)
+    train_ds = dataset.CTCDataset(train_split, tokens, train_idx, augment=augment, seed=args.seed, ctc_stride=ctc_stride)
     val_ds = dataset.CTCDataset(val_split, tokens, val_idx)
-    train_sampler = dataset.LengthBucketBatchSampler(train_ds.lengths, args.max_frames, seed=args.seed)
+    train_sampler = dataset.LengthBucketBatchSampler(train_ds.batch_lengths, args.max_frames, seed=args.seed)
     val_sampler = dataset.LengthBucketBatchSampler(val_ds.lengths, args.max_frames, shuffle=False)
 
     def loader(ds, sampler):
         return torch.utils.data.DataLoader(ds, batch_sampler=sampler, collate_fn=dataset.collate,
                                            num_workers=args.workers, pin_memory=device.type == "cuda")
 
-    model_args = json.loads(args.model_args)
-    model = build_model(args.model, preprocess.NUM_FEATURES, len(tokens), **model_args)
     model.set_feature_stats(*feature_stats(train_ds, seed=args.seed))
     model.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -127,7 +132,8 @@ def main():
     scaler = torch.amp.GradScaler(device.type, enabled=amp)
 
     os.makedirs(args.out, exist_ok=True)
-    config = dict(vars(args), model_args=model_args, params=sum(p.numel() for p in model.parameters()),
+    config = dict(vars(args), augmentation_config=asdict(augment) if augment else asdict(augmentation.Augmenter("none")),
+                  model_args=model_args, params=sum(p.numel() for p in model.parameters()),
                   device=str(device), gpu=torch.cuda.get_device_name() if device.type == "cuda" else None,
                   train_clips=len(train_ds), val_clips=len(val_ds), train_frames=int(train_ds.lengths.sum()))
     with open(os.path.join(args.out, "config.json"), "w") as f:
