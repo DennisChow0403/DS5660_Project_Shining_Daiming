@@ -13,15 +13,24 @@ class CTCDataset(torch.utils.data.Dataset):
     stream depends only on (seed, epoch, item), so DataLoader workers agree.
     """
 
-    def __init__(self, split, tokens, indices=None, augment=None, seed=0):
+    def __init__(self, split, tokens, indices=None, augment=None, seed=0, ctc_stride=None):
         self.split = split
         self.indices = np.arange(len(split)) if indices is None else np.asarray(indices)
         self.token_index = {t: i for i, t in enumerate(tokens)}
         self.augment = augment
         self.seed = seed
+        self.ctc_stride = ctc_stride
         self.epoch = 0
         offsets = split.offsets
         self.lengths = (offsets[1:] - offsets[:-1])[self.indices]
+        self.batch_lengths = (augment.max_lengths(self.lengths)
+                              if hasattr(augment, "max_lengths") else self.lengths.copy())
+        if ctc_stride is not None:
+            if not isinstance(ctc_stride, int) or ctc_stride < 1:
+                raise ValueError("ctc_stride must be a positive integer")
+            for i, length in enumerate(self.lengths):
+                if (length + ctc_stride - 1) // ctc_stride < preprocess.ctc_length(self.label(i)):
+                    raise ValueError(f"Training clip {self.indices[i]} is too short for CTC at stride {ctc_stride}")
 
     def set_epoch(self, epoch):
         self.epoch = epoch
@@ -38,6 +47,11 @@ class CTCDataset(torch.utils.data.Dataset):
         if self.augment is not None:
             rng = np.random.default_rng([self.seed, self.epoch, int(i)])
             landmarks, times = self.augment(landmarks, times, rng)
+            if self.ctc_stride is not None:
+                output_length = (len(landmarks) + self.ctc_stride - 1) // self.ctc_stride
+                if output_length < preprocess.ctc_length(clip["label"]):
+                    # Original training clips were checked at construction.
+                    landmarks, times = clip["landmarks"], clip["times"]
         features = torch.from_numpy(preprocess.featurize(landmarks))
         targets = torch.tensor([self.token_index[c] for c in clip["label"]], dtype=torch.long)
         return features, targets, i
@@ -65,6 +79,8 @@ class LengthBucketBatchSampler(torch.utils.data.Sampler):
     def __init__(self, lengths, max_frames, shuffle=True, seed=0):
         self.lengths = np.asarray(lengths)
         self.max_frames = max_frames
+        if max_frames <= 0 or np.any(self.lengths > max_frames):
+            raise ValueError("max_frames must fit the longest clip (including augmentation expansion)")
         self.shuffle = shuffle
         self.seed = seed
         self.epoch = 0

@@ -182,7 +182,7 @@ It runs in two stages so that augmentation can sit between them.
 
 Clips with no usable hand are dropped from every split. Validation and test keep a `sensitive` flag.
 
-**Augmentation** is applied to stage-1 landmarks: time stretch (0.3–1.5×; learners are much slower than native signers), frame drop, coordinate jitter, small affine transforms.
+**Augmentation** is available on stage-1 landmarks with `--augmentation none|spatial|temporal|combined` (default: `none`). Spatial augmentation uses small rotations, scaling and coordinate jitter; temporal augmentation uses 0.8–1.2× speed and up to 5% random frame drop, with CTC length and batch-budget protection. See [four-mode ablation instructions](docs/augmentation.md).
 
 ### Models
 
@@ -249,7 +249,7 @@ fingercoach/
   data/preprocess.py         #   stage 1 normalize_clip + stage 2 featurize (training and server)   [done]
   data/fsboard.py            #   FSboard metadata, OpenFS reader, processed-split I/O, vocab       [done]
   data/build.py              #   python -m fingercoach.data.build -> data/processed/                [done]
-  data/augment.py            #   augment(landmarks, times, rng), owner Shining                    (stub: identity)
+  data/augment.py            #   augment(landmarks, times, rng), owner Shining                    (four configurable modes)
   data/dataset.py            #   CTCDataset, length-bucketed batches, padding                      [done]
   models/base.py, conv.py    #   CTCModel interface + conv-only baseline ("conv")                  [done]
   models/                    #   model A "conformer", model B "bigru"                             (planned)
