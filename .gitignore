@@ -26,3 +26,6 @@ access_token
 .env
 
 .DS_Store
+
+# Slide decks (PDF exports are committed instead)
+*.pptx
