@@ -6,7 +6,7 @@ Pick a word, fingerspell it to your webcam, and get an overall score plus the le
 FingerCoach is a **practice aid** for ASL learners (students, hearing parents of deaf children, beginners).
 It is not a sign-language translator, and fingerspelling is only one small part of ASL.
 
-## Status (2026-10-05)
+## Status (2026-11-11)
 
 - [x] Inspected the FSboard dataset (v13): layout, metadata, two landmark shards
 - [x] Found that the **FSboard v13 landmark files are corrupted** (confirmed by a Kaggle discussion and by the OpenFS authors), see [Known issue](#known-issue-fsboard-v13-landmarks)
@@ -14,7 +14,9 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Preprocessing implemented and run on all splits: `data/processed/` holds 125,061 / 12,015 / 12,521 clips (train / val / test), 2.5 GB in total
 - [x] Training harness. Overfit check: 100 clips reach CER 0 on CPU.
 - [x] Conv baseline on a free Kaggle T4, full train, 8 epochs: **val CER 6.5%**, exact match 46.4% (3,000-clip val subset). About 50 s per epoch; the whole run used 0.25 GPU-hours (see [Results so far](#results-so-far)).
-- [ ] Baselines A and B, scoring module, web demo
+- [x] Augmentation module with four modes (Shining); the ablation runs are still to do.
+- [x] Scoring module: word score, per-letter feedback, forced alignment, calibration. On held-out validation signers with synthetic mistakes it reaches word-level AUROC 0.95 (decode-and-compare baseline 0.78) and letter localization F1 0.95 (baseline 0.78); see [Scoring results](#scoring-results).
+- [ ] Models A and B, web demo, deployment
 
 ## How it works
 
@@ -196,12 +198,31 @@ After any downsampling, keep at least about 2 frames per character.
 
 ### Scoring (practice mode)
 
-- **Word score.** Length-normalized CTC log P(target | x), calibrated to 0–100 with logistic regression fitted on validation data.
-- **Letter score.** GOP-style likelihood tests, the same idea as pronunciation scoring in speech.
-  - Substitution: `s_i = log P(y|x) − max_{c≠y_i} log P(y[i→c]|x)`. A negative value means the letter "looked like c".
-  - Deletion: `d_i` compares `y` with `y` minus letter i, which catches skipped letters (often double letters).
-- **Time spans.** CTC forced alignment (Viterbi) locates each letter so the UI can replay it.
-- **Quality gate.** If the hand is visible in too few frames, ask the user to record again instead of scoring.
+Implemented in [fingercoach/scoring/](fingercoach/scoring/) and tested in [tests/test_scoring.py](tests/test_scoring.py).
+Every score is a likelihood test on the recognizer's output for one attempt.
+
+- **Letter tests.** These are GOP-style tests, the same idea as pronunciation scoring in speech. For target `y` and letter i:
+  - Substitution: `s_i = log P(y|x) − max_{c≠y_i} log P(y[i→c]|x)`. Letters compete with letters and digits with digits. A negative value means the letter "looked like c".
+  - Deletion: `d_i = log P(y|x) − log P(y without i|x)`. A negative value means the letter was skipped (often one of a double letter).
+  - Confidence: `conf_i = P(y) / (P(y) + Σ_c P(y[i→c]) + P(y without i))`, the target's share of the competing hypotheses.
+- **Letter status.**
+  - `conf_i < flag_below`: red. The status is `missing` if the deletion is the strongest competitor, otherwise `wrong` with `looks_like = c`.
+  - `conf_i < 0.8`: yellow (`unclear`). Otherwise `ok`.
+  - `flag_below` is tuned on validation signers (currently 0.001) and stored in `calibration.json`.
+  - **Spillover suppression.** One real mistake also lowers its neighbors' tests, because any hypothesis that shifts the alignment can beat a wrong target. In a run of adjacent red letters, only the least confident stays red and the others become yellow.
+  - Spaces and punctuation are not handshapes, so they are not tested.
+- **Word score.** Logistic regression on two features gives P(correct): log P(y|x) per character and the worst letter's log confidence. The score shown is 100 × P(correct).
+  - The calibrator is fitted on half of the validation signers.
+  - Correct and wrong attempts get equal total weight, so the score assumes a 50% prior.
+- **Time spans.** CTC forced alignment (Viterbi) gives each letter's output steps. Blank steps between two letters are split halfway, giving each letter a replay window in seconds.
+- **Quality gate.** `check_quality` asks the user to record again in three cases: no hand, the hand visible in under 50% of frames, or too few frames for the word.
+
+```python
+from fingercoach.scoring import Scorer
+scorer = Scorer.from_checkpoint("runs/.../best.pt", calibration="runs/.../scoring/calibration.json")
+result = scorer(clip.landmarks, clip.times, "marion")   # clip = preprocess.normalize_clip(hands, fps)
+# {score, ok, reason, decoded, features, letters: [{char, conf, status, looks_like, t_start, t_end, ...}]}
+```
 
 ## Evaluation
 
@@ -239,6 +260,66 @@ Validation results use a random subset of 3,000 validation clips (seed 0). Valid
 
 The T4 and A100 runs agree to within GPU nondeterminism. Each used about 0.56 GB of GPU memory.
 
+#### Scoring results
+
+**Setup.**
+- Model: the 8-epoch conv baseline above. The run reads the validation split only.
+- Command: `python -m fingercoach.scoring.evaluate --checkpoint <best.pt> --out <dir>`. It takes about 3 minutes on a laptop CPU.
+- Clips: the 2,349 validation clips whose phrase uses only letters and spaces (names and places).
+- Signer split:
+  - 7 signers (1,199 clips) fit the calibrator and pick `flag_below`.
+  - 8 other signers (1,149 clips) give every number below.
+  - On those 1,149 clips the recognizer's CER is 7.3% and exact match is 43.4%.
+
+**Synthetic mistakes.** FSboard has no recordings of wrong attempts. Instead, each real clip is scored against its true label (a correct attempt) and against five perturbed targets, as if the learner had been asked for the target but signed the label:
+
+| Mistake | Target |
+|---|---|
+| substitute | one letter changed to a random letter |
+| confusable | one letter changed to a look-alike (A/S/T, M/N, U/V, R/U, H/U, K/P, G/Q, G/H, I/J, C/O) |
+| skip | a letter inserted, so the learner "skipped" it |
+| extra | a letter removed |
+| swap | two neighboring letters exchanged |
+
+**Baseline: decode and compare.**
+- Greedy transcript vs target.
+- Word level: transcript CER against the target.
+- Letter level: target letters that are not matched in a minimum-edit alignment.
+
+Word level: detecting that an attempt is wrong (AUROC; 1,149 wrong attempts per kind against 1,149 correct ones).
+
+| Mistake | Calibrated score | Baseline |
+|---|---|---|
+| substitute | 0.988 | 0.751 |
+| confusable | 0.981 | 0.752 |
+| skip | 0.983 | 0.732 |
+| extra | 0.802 | 0.758 |
+| swap | 0.981 | 0.882 |
+| all | **0.947** | 0.775 |
+
+**Calibration.**
+- ECE 0.068 and Brier score 0.098, on the 50%-prior mix.
+- Mean score: 81 for correct attempts, 25 for wrong ones.
+
+Letter level: localizing the mistake.
+- A mistake counts as found if a red letter lies at its position.
+- Precision is the share of red letters that lie at a mistake.
+- Measured over the correct attempts and the substitute, confusable, skip and swap attempts.
+
+| | Precision | Recall | F1 | Correct attempts with a red letter |
+|---|---|---|---|---|
+| Scorer (`flag_below` 0.001) | 0.943 | 0.951 | **0.947** | **4.4%** |
+| same, without spillover suppression | 0.896 | 0.955 | 0.925 | 4.4% |
+| Baseline: transcript diff | 0.645 | 0.995 | 0.783 | 31.4% |
+
+- **Ranking.** Per letter, 1 − conf ranks wrong letters above right ones with AUROC 0.995.
+- **Diagnosis.** Among found mistakes, the red letter names the right "looked like" letter for 96% of substitutions and 97% of look-alike substitutions. It says "missing" for 99% of skips.
+
+**What this means.**
+- The likelihood tests know the target, so a recognizer misread does not automatically turn into a red letter. The baseline flags 31% of correct attempts by native signers; the scorer flags 4%.
+- **Weak spot: extra letters.** There is no insertion test, so an extra signed letter barely lowers the score (AUROC 0.80) and no letter is flagged. Testing `y` with a letter inserted at each gap would fix this.
+- **Caveat: synthetic mistakes are a proxy.** They are clean letters signed by Deaf signers, which is easier than a learner's half-right handshape. `flag_below` (0.001) is strict for that reason. It should be revisited with the webcam check.
+
 ## Repository layout
 
 ```
@@ -255,7 +336,11 @@ fingercoach/
   models/                    #   model A "conformer", model B "bigru"                             (planned)
   ctc.py, metrics.py         #   greedy decoding; CER (corpus and per clip), exact match          [done]
   train.py                   #   python -m fingercoach.train                                       [done]
-  scoring/                   #   CTC scoring, forced alignment, calibration                       (planned)
+  scoring/core.py            #   letter tests, word features, score(), Scorer, quality gate        [done]
+  scoring/align.py           #   Viterbi forced alignment, letter replay windows                   [done]
+  scoring/calibration.py     #   logistic calibrator; AUROC, AUPRC, EER, ECE, Brier                [done]
+  scoring/negatives.py       #   synthetic wrong attempts with ground-truth error positions        [done]
+  scoring/evaluate.py        #   python -m fingercoach.scoring.evaluate (validation only)          [done]
 tests/                       # pytest unit tests                                                  [done for the above]
 server/                      # FastAPI app (planned)
 web/                         # static front end with MediaPipe Tasks JS (planned)
@@ -399,7 +484,9 @@ Interfaces, so that work can proceed in parallel:
   - Subclass `models.base.CTCModel` and register the class in `models/__init__.py`.
   - The forward pass is `forward(features [B,T,84], lengths [B]) -> (log_probs [B,T',60], out_lengths [B])`: log-softmax with blank = 0, tokens from `vocab.json`. Call `self.normalize(features, lengths)` first.
   - Train it with `python -m fingercoach.train --model <name> --model-args '{...}'`.
-- **Scoring** (planned): `score(log_probs, target) -> {score, letters: [{char, conf, status, t_start, t_end, looks_like}]}`.
+- **Scoring:**
+  - `scoring.score(log_probs, target, tokens, step_times, calibrator) -> {score, ok, reason, decoded, features, letters: [{char, conf, status, looks_like, sub_margin, del_margin, steps, t_start, t_end}]}`.
+  - `scoring.Scorer(...)(landmarks, times, target)` runs the model first.
 - **API** (planned): `POST /score`; the JSON schema will be written in `server/README.md`.
 
 Workflow: one branch per feature, with pull requests reviewed by the other person.
