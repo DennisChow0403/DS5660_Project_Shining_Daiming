@@ -21,6 +21,11 @@ Pronunciation scoring in speech:
   Spaces and punctuation are not handshapes and are not tested.
 - Timing: Viterbi forced alignment gives each letter's output steps, and a
   replay window in seconds.
+
+Before any test, the log-probabilities can be temperature-scaled,
+log_softmax(log_probs / T). CTC models trained to low loss are overconfident
+(validation loss rises while CER still falls), which pushes a misread
+target's probability toward zero; `evaluate` fits T on validation signers.
 """
 import math
 import string
@@ -50,6 +55,16 @@ def _numpy(log_probs):
     if torch.is_tensor(log_probs):
         log_probs = log_probs.detach().float().cpu().numpy()
     return np.asarray(log_probs, np.float32)
+
+
+def temper(log_probs, temperature=1.0):
+    """log_softmax(log_probs / T) per output step. T > 1 softens an overconfident model;
+    the most likely token at each step, and so the greedy transcript, does not change."""
+    lp = _numpy(log_probs)
+    if temperature == 1:
+        return lp
+    x = lp / temperature
+    return (x - np.logaddexp.reduce(x, axis=1, keepdims=True)).astype(np.float32)
 
 
 def log_likelihoods(log_probs, targets):
@@ -153,20 +168,23 @@ def check_quality(num_frames, num_hand_frames, target, stride=1, min_hand_share=
     return None
 
 
-def score(log_probs, target, tokens, step_times=None, calibrator=None, flag_below=None, unclear_below=UNCLEAR_BELOW):
+def score(log_probs, target, tokens, step_times=None, calibrator=None, flag_below=None, unclear_below=UNCLEAR_BELOW,
+          temperature=None):
     """Score one attempt at `target` from the recognizer's log_probs [T', V].
 
     step_times [T'] is the time in seconds of each output step (for a model with
     stride s, the clip's times[::s]); without it, letter windows are in steps.
-    flag_below defaults to the calibrator's tuned value, else FLAG_BELOW.
+    flag_below and temperature default to the calibrator's tuned values, else
+    FLAG_BELOW and 1.
     Returns a JSON-serializable dict: score (0-100, None without a calibrator),
     features, decoded (greedy transcript), and per character: char, conf, status,
     looks_like, sub_margin, del_margin, steps (aligned output steps), t_start,
     t_end (replay window). ok is False, with a reason, if the clip is too short.
     """
-    if flag_below is None:
-        flag_below = calibrator.info.get("flag_below", FLAG_BELOW) if calibrator is not None else FLAG_BELOW
-    lp = _numpy(log_probs)
+    info = calibrator.info if calibrator is not None else {}
+    flag_below = info.get("flag_below", FLAG_BELOW) if flag_below is None else flag_below
+    temperature = info.get("temperature", 1.0) if temperature is None else temperature
+    lp = temper(log_probs, temperature)
     num_steps = len(lp)
     unknown = set(target) - set(tokens[1:])
     if not target or unknown:

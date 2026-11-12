@@ -17,7 +17,8 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Augmentation module with four modes (Shining); the ablation runs are still to do.
 - [x] Scoring module: word score, per-letter feedback, forced alignment, calibration. On held-out validation signers with synthetic mistakes it reaches word-level AUROC 0.95 (decode-and-compare baseline 0.78) and letter localization F1 0.95 (baseline 0.78); see [Scoring results](#scoring-results).
 - [x] Local demo prototype ([server/](server/), [web/](web/)): webcam practice with MediaPipe in the browser, plus recorded validation samples. Run `python -m server.app` and open http://localhost:8000.
-- [ ] Models A and B, webcam sanity check, online deployment
+- [x] Model A (Conformer-lite, 3.2M parameters), 30 epochs on a Kaggle T4 (42 min). On the full validation split: **CER 4.25%** [3.19, 5.35], against 6.10% for the conv baseline trained the same way. The paired difference, −1.86 points [−2.20, −1.55], favours model A in every signer bootstrap sample. See [Results so far](#results-so-far). The demo now uses model A.
+- [ ] Model B, augmentation ablation, webcam sanity check, online deployment
 
 ## How it works
 
@@ -197,6 +198,30 @@ After any downsampling, keep at least about 2 frames per character.
 | **A** | Conv1D + Transformer encoder (Conformer-lite, 4–6 blocks, d = 192) |
 | **B** | Conv1D front end + 3-layer BiGRU, plus a unidirectional variant for live preview |
 
+**Model A** (`--model conformer`, [fingercoach/models/conformer.py](fingercoach/models/conformer.py), 3.16M parameters):
+
+```
+84 features ─► linear 192 ─► conv block ─► keep every 2nd frame ─► conv block
+           ─► 4 × Conformer block ─► linear 60 ─► log-softmax
+```
+
+- **Conv blocks.** The baseline's depthwise-conv blocks (kernel 11) model short handshape transitions at full frame rate before subsampling.
+- **Conformer block** (Gulati et al., 2020):
+  - half-step feed-forward (×3 expansion);
+  - 4-head self-attention;
+  - convolution module: pointwise + GLU, depthwise kernel 15, pointwise;
+  - half-step feed-forward, then LayerNorm.
+- **Differences from the paper:**
+  - **Rotary position embeddings** (RoFormer) on queries and keys instead of Transformer-XL relative positions. Attention then depends only on the distance between frames.
+  - **LayerNorm instead of BatchNorm** in the convolution module. A clip's output then never depends on padding or on the other clips in the batch: CTC batches mix lengths, and the server scores one clip at a time.
+- **Training.** Same recipe as the baseline: AdamW, lr 2e-3, 5% warmup, cosine decay, mixed precision, no augmentation yet.
+- **Checks** ([tests/test_conformer.py](tests/test_conformer.py)):
+  - padding invariance;
+  - `ceil(T/2)` output lengths;
+  - rotary scores that depend only on the distance between frames;
+  - learning a tiny CTC task;
+  - 100 training clips overfit to CER 0.
+
 ### Scoring (practice mode)
 
 Implemented in [fingercoach/scoring/](fingercoach/scoring/) and tested in [tests/test_scoring.py](tests/test_scoring.py).
@@ -209,9 +234,13 @@ Every score is a likelihood test on the recognizer's output for one attempt.
 - **Letter status.**
   - `conf_i < flag_below`: red. The status is `missing` if the deletion is the strongest competitor, otherwise `wrong` with `looks_like = c`.
   - `conf_i < 0.8`: yellow (`unclear`). Otherwise `ok`.
-  - `flag_below` is tuned on validation signers (currently 0.001) and stored in `calibration.json`.
+  - `flag_below` is tuned on validation signers and stored in `calibration.json` (model A: 0.002).
   - **Spillover suppression.** One real mistake also lowers its neighbors' tests, because any hypothesis that shifts the alignment can beat a wrong target. In a run of adjacent red letters, only the least confident stays red and the others become yellow.
   - Spaces and punctuation are not handshapes, so they are not tested.
+- **Temperature.** Before any test, log-probabilities are temperature-scaled: `log_softmax(log_probs / T)`.
+  - Why: CTC models end training overconfident. Validation loss rises after about epoch 15 while CER keeps falling.
+  - How: T minimizes the likelihood loss of the true labels on the calibration signers. It comes out at 1.6 for conv and 2.0 for model A.
+  - It never changes the greedy transcript.
 - **Word score.** Logistic regression on two features gives P(correct): log P(y|x) per character and the worst letter's log confidence. The score shown is 100 × P(correct).
   - The calibrator is fitted on half of the validation signers.
   - Correct and wrong attempts get equal total weight, so the score assumes a 50% prior.
@@ -258,8 +287,33 @@ Validation results use a random subset of 3,000 validation clips (seed 0). Valid
 |---|---|---|---|---|---|---|
 | Conv baseline (`conv`, defaults) | 0.93M | full train, 8 epochs, Kaggle T4 | 6.5% | 46.4% | 6.8% | ~50 s (first epoch 400 s) |
 | same, rerun | 0.93M | full train, 8 epochs, BlueHive A100 40GB | 6.5% | 46.7% | 7.1% | 13 s (first epoch 18 s) |
+| Conv baseline | 0.93M | full train, 30 epochs, Kaggle T4 | 5.95% | 49.7% | 6.4% | 40 s |
+| **Model A** (`conformer`, defaults) | 3.16M | full train, 30 epochs, Kaggle T4 | **4.18%** | **63.3%** | **5.4%** | 83 s (1.4 GB GPU memory) |
 
 The T4 and A100 runs agree to within GPU nondeterminism. Each used about 0.56 GB of GPU memory.
+All runs use the same recipe (AdamW, lr 2e-3, cosine, no augmentation).
+Both 30-epoch runs overfit in loss: validation loss bottoms out around epoch 14–20 and then rises while CER keeps improving slowly. Augmentation should help here.
+
+**Full validation split.** Command: `python -m fingercoach.evaluate`.
+- 12,015 clips from 15 signers.
+- 95% intervals come from 2,000 signer bootstrap resamples.
+- The paired difference is computed on the same resamples, so it removes the large between-signer variation.
+
+| Model | CER [95% CI] | Exact match | Letters-only CER [95% CI] |
+|---|---|---|---|
+| Conv baseline, 8 epochs | 6.52% [5.20, 7.81] | 46.5% | 8.10% [6.29, 9.83] |
+| Conv baseline, 30 epochs | 6.10% [4.89, 7.30] | 48.9% | 7.56% [5.87, 9.24] |
+| **Model A, 30 epochs** | **4.25% [3.19, 5.35]** | **62.3%** | **6.30% [4.69, 7.92]** |
+
+| Paired comparison | CER difference [95% CI] | Bootstrap samples where the second model is better |
+|---|---|---|
+| conv 8 epochs vs conv 30 epochs | −0.42 points [−0.59, −0.22] | 100% |
+| conv 30 epochs vs model A | −1.86 points [−2.20, −1.55] | 100% |
+
+**What the numbers say.**
+- **Letters-only phrases are harder.** Names and places have a higher CER than the full split, which includes digits and URLs. These are the phrases the app is used for.
+- **Comparison with published results.** OpenFS reports 93.7% letter accuracy (6.3% CER) on the FSboard test set with 8.8M parameters. Model A's 4.25% is on validation, so it is not directly comparable; the test split is still untouched.
+- **CPU latency** (2 threads, laptop, one clip of 3–12 s): conv 59–67 ms, model A 72–90 ms.
 
 #### Scoring results
 
@@ -321,6 +375,22 @@ Letter level: localizing the mistake.
 - **Weak spot: extra letters.** There is no insertion test, so an extra signed letter barely lowers the score (AUROC 0.80) and no letter is flagged. Testing `y` with a letter inserted at each gap would fix this.
 - **Caveat: synthetic mistakes are a proxy.** They are clean letters signed by Deaf signers, which is easier than a learner's half-right handshape. `flag_below` (0.001) is strict for that reason. It should be revisited with the webcam check.
 
+**Scoring by recognizer.** Same evaluation as above: 1,149 clips from 8 evaluation signers. T = temperature. The baseline is decode-and-compare.
+
+| Recognizer | T | Word AUROC, all | Word AUROC, extra letter | Letter F1 | Correct attempts with a red letter | ECE | Baseline: word AUROC / letter F1 / red on correct |
+|---|---|---|---|---|---|---|---|
+| conv, 8 epochs | 1 | 0.947 | 0.802 | **0.947** | 4.4% | **0.068** | 0.775 / 0.783 / 31.4% |
+| conv, 30 epochs | 1 | 0.956 | 0.839 | 0.944 | **4.0%** | 0.079 | 0.791 / 0.806 / 28.3% |
+| conv, 30 epochs | 1.6 | 0.952 | 0.820 | 0.943 | 4.4% | 0.074 | same |
+| model A | 1 | **0.961** | **0.878** | 0.927 | 5.8% | 0.089 | 0.819 / 0.846 / 23.0% |
+| **model A (demo)** | 2.0 | 0.958 | 0.862 | 0.924 | 4.4% | 0.081 | same |
+
+- **Better recognition mostly helps word-level detection.** Detecting an extra letter improves the most, from 0.80 to 0.88. Letter localization stays at F1 0.92–0.95; these differences of about 0.02 have no confidence interval yet.
+- **Temperature scaling.**
+  - It cuts the likelihood loss on the true labels by about 40%: 0.557 → 0.346 per character for model A. For model A, correct attempts with a red letter drop from 5.8% to 4.4%, and ECE improves slightly.
+  - Ranking metrics hardly change. The letter threshold is re-tuned on the same signers, and per-letter AUROC stays at 0.994.
+- **The baseline improves with the recognizer but stays clearly behind.** Its letter F1 rises from 0.78 to 0.85, and its rate of red letters on correct attempts falls from 31% to 23%.
+
 ## Repository layout
 
 ```
@@ -334,8 +404,10 @@ fingercoach/
   data/augment.py            #   augment(landmarks, times, rng), owner Shining                    (four configurable modes)
   data/dataset.py            #   CTCDataset, length-bucketed batches, padding                      [done]
   models/base.py, conv.py    #   CTCModel interface + conv-only baseline ("conv")                  [done]
-  models/                    #   model A "conformer", model B "bigru"                             (planned)
+  models/conformer.py        #   model A "conformer" (Conformer-lite, rotary positions)          [done]
+  models/                    #   model B "bigru"                                                  (planned)
   ctc.py, metrics.py         #   greedy decoding; CER (corpus and per clip), exact match          [done]
+  evaluate.py                #   python -m fingercoach.evaluate: full split, signer bootstrap CIs, paired comparison  [done]
   train.py                   #   python -m fingercoach.train                                       [done]
   scoring/core.py            #   letter tests, word features, score(), Scorer, quality gate        [done]
   scoring/align.py           #   Viterbi forced alignment, letter replay windows                   [done]
@@ -415,14 +487,25 @@ ssh -S ~/.ssh/cm-bluehive dzhou9@bluehive3.circ.rochester.edu 'cd ~/fingercoach 
 
 Results are written to `/scratch/dzhou9/fingercoach/runs/<name>/`, and logs to `~/fingercoach/logs/`.
 
-Evaluate scoring and run the local demo:
+Evaluate and run the local demo:
 
 ```bash
-# Fits the word-score calibrator and the letter threshold on half of the validation signers (about 3 minutes on CPU)
-python -m fingercoach.scoring.evaluate --checkpoint runs/kaggle/conv-timing/run/best.pt \
-    --out runs/kaggle/conv-timing/scoring
+# Model A on a Kaggle T4: about 42 minutes (83 s per epoch)
+python scripts/kaggle_run.py conformer-30ep --wait -- --model conformer --epochs 30
+
+# Recognition on the full validation split with signer bootstrap CIs and a paired comparison (CPU, ~20 min)
+python -m fingercoach.evaluate --checkpoint conv=runs/kaggle/conv-30ep/run/best.pt \
+    --checkpoint conformer=runs/kaggle/conformer-30ep/run/best.pt --out results/recognition-val.json
+
+# Scoring: fits the temperature, word-score calibrator and letter threshold on half of the
+# validation signers and reports on the other half (CPU, ~5 min)
+python -m fingercoach.scoring.evaluate --checkpoint runs/kaggle/conformer-30ep/run/best.pt \
+    --out runs/kaggle/conformer-30ep/scoring
 python -m server.app        # open http://localhost:8000 in Chrome or Safari
 ```
+
+`results/*.json` summaries are committed. Per-clip predictions (`*.predictions.csv`) and checkpoints are not.
+The demo defaults to `runs/kaggle/conformer-30ep/`, so teammates need that folder: `run/best.pt` and `scoring/calibration.json`.
 
 Pass another model with `--checkpoint` and `--calibration`; see [server/README.md](server/README.md) for options and the API.
 

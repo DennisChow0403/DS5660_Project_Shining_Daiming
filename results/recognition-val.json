@@ -1,0 +1,93 @@
+{
+  "split": "validation",
+  "clips": 12015,
+  "signers": 15,
+  "bootstrap_rounds": 2000,
+  "note": "CER is corpus-level (total edits / total characters); intervals resample signers",
+  "models": {
+    "conv": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.061029099655709095,
+        "cer_mean": 0.061848086119143955,
+        "exact": 0.4891385767790262,
+        "cer_ci95": [
+          0.048941934547987835,
+          0.0729645288899935
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.0755834937439846,
+        "cer_mean": 0.07475965987863183,
+        "exact": 0.449127288207748,
+        "cer_ci95": [
+          0.05872257138599177,
+          0.09236417282291451
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.061029099655709095,
+          "cer_mean": 0.061848086119143955,
+          "exact": 0.4891385767790262
+        }
+      },
+      "checkpoint": "runs/kaggle/conv-30ep/run/best.pt",
+      "model": "conv",
+      "model_args": {},
+      "params": 932604,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 649.1
+    },
+    "conformer": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.04247040513134934,
+        "cer_mean": 0.043382105567632855,
+        "exact": 0.6226383687057845,
+        "cer_ci95": [
+          0.031875982230877405,
+          0.05348482791386004
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.06295115495668913,
+        "cer_mean": 0.06154973999632687,
+        "exact": 0.5372498935717327,
+        "cer_ci95": [
+          0.04687626646622686,
+          0.07921139949653193
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.04247040513134934,
+          "cer_mean": 0.043382105567632855,
+          "exact": 0.6226383687057845
+        }
+      },
+      "checkpoint": "runs/kaggle/conformer-30ep/run/best.pt",
+      "model": "conformer",
+      "model_args": {},
+      "params": 3164028,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 1042.3
+    }
+  },
+  "paired": {
+    "conv - conformer": {
+      "cer_difference": 0.018558694524359758,
+      "ci95": [
+        0.01547993640761755,
+        0.022042133700700073
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    }
+  }
+}

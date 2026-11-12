@@ -8,7 +8,7 @@ import torch
 from fingercoach.data import preprocess
 from fingercoach.models import build_model
 from fingercoach.scoring import (LogisticCalibrator, Scorer, check_quality, forced_align, letter_statuses,
-                                 letter_windows, log_likelihoods, score)
+                                 letter_windows, log_likelihoods, score, temper)
 from fingercoach.scoring import calibration, negatives
 from fingercoach.scoring.evaluate import diff_flags
 
@@ -100,6 +100,19 @@ def test_letter_statuses_thresholds_and_spillover():
         "ok", "unclear", "wrong", "missing", "wrong", "ok", "wrong"]
     assert letter_statuses(letters, 0.5, 0.8) == ["ok", "unclear", "unclear", "missing", "unclear", "ok", "wrong"]
     assert letter_statuses(letters, 0.08, 0.8)[2:5] == ["unclear", "missing", "unclear"]
+
+
+def test_temperature_softens_without_changing_the_transcript():
+    lp = random_log_probs(8, 4, seed=3)
+    soft = temper(lp, 2.0)
+    np.testing.assert_allclose(np.exp(soft).sum(1), 1, rtol=1e-5)
+    assert (soft.argmax(1) == lp.argmax(1)).all() and soft.max() < lp.max()
+    np.testing.assert_array_equal(temper(lp, 1.0), lp.astype(np.float32))
+    cal = LogisticCalibrator(("ll_per_char", "min_log_conf"), [1.0, 1.0], 0.0, [0, 0], [1, 1], dict(temperature=2.0))
+    lp = peaky("cut")
+    from_calibrator = score(lp, "cat", TOKENS, calibrator=cal)["letters"][1]["conf"]
+    assert from_calibrator == score(lp, "cat", TOKENS, temperature=2.0)["letters"][1]["conf"]
+    assert from_calibrator > score(lp, "cat", TOKENS)["letters"][1]["conf"]
 
 
 def test_score_uses_step_times_and_calibrator():

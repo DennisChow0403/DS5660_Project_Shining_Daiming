@@ -1,9 +1,10 @@
-"""Model registry. Model A ("conformer") and model B ("bigru") will register here."""
+"""Model registry: conv baseline, model A ("conformer"); model B ("bigru") will register here."""
 import torch
 
+from .conformer import ConformerCTC
 from .conv import ConvCTC
 
-MODELS = {"conv": ConvCTC}
+MODELS = {"conv": ConvCTC, "conformer": ConformerCTC}
 
 
 def build_model(name, num_features, vocab_size, **kwargs):

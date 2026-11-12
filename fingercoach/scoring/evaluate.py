@@ -4,8 +4,9 @@
 
 Uses the validation phrases made of letters and spaces (names and places, the
 app's use case); the test split is never read. The validation signers are split
-in two: the calibration half fits the word-score calibrator and picks the letter
-flag threshold, and every reported number comes from the other half.
+in two: the calibration half fits the temperature (likelihood of the true
+labels), the word-score calibrator and the letter flag threshold, and every
+reported number comes from the other half.
 
 For each clip, its label is the correct attempt and each kind of synthetic
 mistake (`negatives.KINDS`) adds one wrong attempt: the learner was asked for
@@ -20,8 +21,8 @@ decode-and-compare baseline (greedy transcript vs target):
   "missing" for a skipped letter. Swaps and extra letters are not diagnosable
   by one-letter tests; extra letters have no target letter to flag.
 
-Writes calibration.json (`LogisticCalibrator.load`, with the tuned thresholds in
-`info`), report.json and examples.txt.
+Writes calibration.json (`LogisticCalibrator.load`, with the temperature and
+thresholds in `info`), report.json and examples.txt.
 """
 import argparse
 import collections
@@ -36,13 +37,31 @@ from .. import metrics
 from ..data import fsboard
 from ..models import load_model
 from . import calibration as cal
-from .core import FLAGGED, UNCLEAR_BELOW, Scorer, letter_statuses, score
+from .core import FLAGGED, UNCLEAR_BELOW, Scorer, letter_statuses, log_likelihoods, score, temper
 from .negatives import KINDS, Attempt, perturb
 
 PHRASE = re.compile(r"[a-z ]*[a-z][a-z ]*")
 LETTER_KINDS = ("substitute", "confusable", "skip", "swap")  # kinds with a wrong target letter
 DIAGNOSABLE = ("substitute", "confusable", "skip")
 FLAG_GRID = (0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 5e-3, 2e-3, 1e-3, 5e-4, 2e-4, 1e-4, 5e-5, 2e-5, 1e-5, 1e-6)
+
+
+TEMPERATURES = tuple(round(t, 2) for t in np.arange(0.8, 4.01, 0.1))
+
+
+def fit_temperature(log_probs, labels, tokens, grid=TEMPERATURES):
+    """Temperature scaling (Guo et al., 2017) for CTC: the T on `grid` that minimizes the
+    negative log-likelihood per character of the true labels. Returns (T, {T: NLL})."""
+    index = {t: i for i, t in enumerate(tokens)}
+    ids = [[index[c] for c in label] for label in labels]
+
+    def nll(t):
+        ll = np.array([log_likelihoods(temper(lp, t), [y])[0] for lp, y in zip(log_probs, ids)])
+        ok = np.isfinite(ll)
+        return float(-ll[ok].sum() / sum(len(y) for y, k in zip(ids, ok) if k))
+
+    curve = {float(t): round(nll(t), 5) for t in grid}
+    return min(curve, key=curve.get), curve
 
 
 def diff_flags(target, hyp):
@@ -168,6 +187,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-clips", type=int, default=0, help="random subset of the eligible clips (0 = all)")
     ap.add_argument("--unclear-below", type=float, default=UNCLEAR_BELOW)
+    ap.add_argument("--temperature", default="auto",
+                    help='"auto" fits it by likelihood on the calibration signers; or a number (1 = none)')
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     start = time.time()
@@ -184,6 +205,13 @@ def main():
     calibration_signers = set(order[:len(order) // 2].tolist())
     clips = [split[i] for i in keep]
     log_probs = scorer.log_probs([c["landmarks"] for c in clips])
+    nll_curve = None
+    if args.temperature == "auto":
+        fit = [i for i, c in enumerate(clips) if c["signer"] in calibration_signers]
+        temperature, nll_curve = fit_temperature([log_probs[i] for i in fit], [clips[i]["label"] for i in fit], tokens)
+    else:
+        temperature = float(args.temperature)
+    log_probs = [temper(lp, temperature) for lp in log_probs]
 
     rows, too_short = [], collections.Counter()
     for i, (clip, lp) in enumerate(zip(clips, log_probs)):
@@ -192,7 +220,7 @@ def main():
         attempts = [Attempt("correct", label)] + [a for k in KINDS if (a := perturb(label, k, clip_rng))]
         half = "calibration" if clip["signer"] in calibration_signers else "evaluation"
         for a in attempts:
-            r = score(lp, a.target, tokens)
+            r = score(lp, a.target, tokens, temperature=1.0)  # already tempered
             if not r["ok"]:
                 too_short[a.kind] += 1
                 continue
@@ -216,7 +244,8 @@ def main():
 
     calibrator = cal.LogisticCalibrator.fit(
         [r["features"] for r in fit_rows], [r["kind"] == "correct" for r in fit_rows], sample_weight=weights(fit_rows),
-        info=dict(flag_below=flag_below, unclear_below=args.unclear_below, checkpoint=args.checkpoint,
+        info=dict(temperature=temperature, flag_below=flag_below, unclear_below=args.unclear_below,
+                  checkpoint=args.checkpoint,
                   calibration_signers=sorted(calibration_signers),
                   note="P(correct) with equal weight on correct and wrong attempts (50% prior)"))
     os.makedirs(args.out, exist_ok=True)
@@ -226,7 +255,8 @@ def main():
     correct = np.array([r["kind"] == "correct" for r in eval_rows])
     w = weights(eval_rows)
     report = dict(
-        checkpoint=args.checkpoint, model=config["model"], seed=args.seed,
+        checkpoint=args.checkpoint, model=config["model"], seed=args.seed, temperature=temperature,
+        nll_per_char_by_temperature=nll_curve,
         clips=dict(eligible=len(keep), calibration=sum(r["kind"] == "correct" for r in fit_rows),
                    evaluation=int(correct.sum()), unscorable_too_short=dict(too_short)),
         signers=dict(calibration=sorted(calibration_signers),

@@ -29,3 +29,6 @@ access_token
 
 # Slide decks (PDF exports are committed instead)
 *.pptx
+
+# Per-clip predictions (large; summaries in results/*.json are committed)
+results/*.predictions.csv

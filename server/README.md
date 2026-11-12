@@ -20,8 +20,8 @@ python -m server.app                      # http://localhost:8000
 ```
 
 **Defaults.**
-- Checkpoint: `runs/kaggle/conv-timing/run/best.pt`
-- Calibration: `runs/kaggle/conv-timing/scoring/calibration.json`, written by `python -m fingercoach.scoring.evaluate`
+- Checkpoint: `runs/kaggle/conformer-30ep/run/best.pt` (model A)
+- Calibration: `runs/kaggle/conformer-30ep/scoring/calibration.json`, written by `python -m fingercoach.scoring.evaluate`; it also holds the temperature and letter thresholds
 - Samples: `data/processed/validation.npz`
 - Override with `--checkpoint`, `--calibration`, `--data`, `--host` and `--port`.
 

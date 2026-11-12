@@ -27,7 +27,7 @@ from fingercoach.scoring import LogisticCalibrator, Scorer, check_quality
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
-RUN = os.path.join(ROOT, "runs", "kaggle", "conv-timing")
+RUN = os.path.join(ROOT, "runs", "kaggle", "conformer-30ep")  # model A, 30 epochs
 TARGET = re.compile(r"[a-z]+( [a-z]+)*")
 MAX_TARGET = 30
 MAX_FRAMES = 60 * 60  # one minute at 60 fps
