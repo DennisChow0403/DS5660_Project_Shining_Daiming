@@ -1,0 +1,109 @@
+# FingerCoach server
+
+A FastAPI app ([app.py](app.py)) that serves the front end in [`web/`](../web) and scores fingerspelling attempts.
+
+**Pipeline.**
+1. The browser runs MediaPipe HandLandmarker (Tasks JS, loaded from a CDN) on the webcam.
+2. The browser sends **hand landmarks only** to the server.
+3. The server scores them:
+   - the preprocessing used in training: `preprocess.normalize_clip` and `featurize`;
+   - the CTC recognizer;
+   - the practice-mode scorer (`fingercoach.scoring`).
+
+## Run locally
+
+From the repository root:
+
+```bash
+pip install -r requirements.txt
+python -m server.app                      # http://localhost:8000
+```
+
+**Defaults.**
+- Checkpoint: `runs/kaggle/conv-timing/run/best.pt`
+- Calibration: `runs/kaggle/conv-timing/scoring/calibration.json`, written by `python -m fingercoach.scoring.evaluate`
+- Samples: `data/processed/validation.npz`
+- Override with `--checkpoint`, `--calibration`, `--data`, `--host` and `--port`.
+
+**Startup.**
+- Without a calibration file, letters are still scored, but the word score is `null`.
+- Without `validation.npz`, the "Recorded samples" tab is empty.
+- Startup takes a few seconds: it loads the validation split and picks 24 short names and places. 18 of them are clips the model reads correctly, and 6 are clips it misreads.
+
+**Browser and network.**
+- The camera needs a secure context. `http://localhost` qualifies; a LAN address such as `http://192.168.x.x` does not.
+- The hand tracker (about 8 MB of WebAssembly and model files) downloads from jsDelivr and Google Cloud Storage on first use, so the browser needs internet access.
+
+## API
+
+### `POST /api/score`
+
+Score one webcam attempt.
+
+```json
+{
+  "target": "hello",
+  "frames": [
+    {"t": 0.000, "landmarks": [[812.4, 455.1], ...21 points...], "handedness": "Right"},
+    {"t": 0.033, "landmarks": null, "handedness": null}
+  ]
+}
+```
+
+- **`target`**: letters a–z and single spaces, at most 30 characters. It is lower-cased and trimmed; anything else returns 400.
+- **`frames`**: every processed video frame, including frames without a hand (`landmarks: null`). At most 3,600 frames.
+  - `t`: seconds since the recording started.
+  - `landmarks`: 21 points in **video pixels**, MediaPipe's normalized x × video width and y × video height. A z value is accepted and ignored.
+  - `handedness`: MediaPipe's label, used only when the hand's shape is ambiguous.
+- **Frame rate.** The server estimates the frame rate from the timestamps and turns them into frame indices. Frames without a hand become gaps, as in training.
+
+Response:
+
+```json
+{
+  "ok": true, "reason": null, "target": "hello", "score": 87.3, "decoded": "hello",
+  "letters": [
+    {"char": "h", "conf": 0.998, "status": "ok", "looks_like": "u", "sub_margin": 7.1, "del_margin": 9.0,
+     "steps": [3, 3], "t_start": 0.20, "t_end": 0.47}
+  ],
+  "features": {"ll_per_char": -0.31, "min_log_conf": -0.12},
+  "replay": {"landmarks": [[[x, y], ...21...], ...], "times": [0.0, 0.033, ...]},
+  "frames": 92, "hand_frames": 88, "fps": 30.0, "mirrored": false, "latency_ms": 41.2
+}
+```
+
+**Letters.**
+- `status` is one of:
+  - `ok`;
+  - `unclear` (yellow);
+  - `wrong` (red): the letter looked like `looks_like`;
+  - `missing` (red): the letter seems to be skipped.
+- `looks_like` is the strongest substitute even when the status is `ok`. Show it only for `wrong`.
+- Spaces have `conf: null` and are always `ok`.
+- `t_start` and `t_end` give the replay window in seconds, on the same clock as `replay.times`.
+
+**Replay.**
+- `replay` holds the preprocessed landmarks in palm units: the wrist median is at the origin, and the hand is mirrored to right-hand geometry when `mirrored` is true.
+- The front end draws this skeleton.
+
+**When an attempt cannot be scored**, `ok` is `false`, and `reason` is one of:
+- `no_hand`;
+- `hand_not_visible`: the hand was seen in under 50% of frames;
+- `too_short`: too few frames for the word.
+
+### Recorded samples
+
+These are validation clips (FSboard signers, landmarks only) for demos without fingerspelling yourself.
+
+- `GET /api/samples` returns `[{"id": 0, "label": "birdman"}, ...]`.
+- `GET /api/samples/{id}` returns `{"id", "label", "replay"}`.
+- `POST /api/samples/{id}/score` with `{"target": "burdman"}` scores the clip against any target. The response is the same as `/api/score`, plus `signed`, the clip's true label.
+
+### `GET /api/info`
+
+Returns the model name, parameter count, training epochs, `flag_below`, number of samples and the CTC stride.
+
+## Notes
+
+- **Licensing.** The samples come from OpenFS's re-extraction of FSboard, which is for non-commercial research only. Fine for a local demo; check before serving it publicly.
+- **Tests.** `tests/test_server.py` covers the endpoints with a small random model and no data files.

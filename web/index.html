@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FingerCoach</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>FingerCoach</h1>
+      <p>Fingerspelling practice with letter-by-letter feedback · prototype</p>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-mode="webcam" aria-selected="true">Webcam</button>
+      <button role="tab" data-mode="sample" aria-selected="false">Recorded samples</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="frame" id="webcamStage">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="badge" id="recBadge" hidden>● REC <span id="recTime">0.0</span> s</div>
+        <div class="countdown" id="countdown" hidden></div>
+        <div class="camera-note" id="cameraNote">Starting camera and hand tracker…</div>
+      </div>
+      <div class="frame skeleton" id="sampleStage" hidden>
+        <canvas id="sampleCanvas"></canvas>
+        <div class="camera-note small">Hand landmarks of a Deaf signer from the FSboard validation set (no video, no face).</div>
+      </div>
+      <p class="privacy">Video stays in your browser. Only 21 hand points per frame are sent to the local server.</p>
+    </section>
+
+    <section class="panel">
+      <div id="webcamPanel">
+        <label class="field">Word to spell
+          <input id="target" value="hello" autocomplete="off" spellcheck="false" maxlength="30">
+        </label>
+        <div class="chips" id="chips"></div>
+        <button class="primary" id="recordBtn" disabled>Record</button>
+        <p class="hint">Hold your signing hand in view. Press <kbd>Space</kbd> or the button to start; spell the word, then press it again to stop.</p>
+      </div>
+
+      <div id="samplePanel" hidden>
+        <label class="field">Recorded clip
+          <select id="sampleSelect"></select>
+        </label>
+        <label class="field">Score it against
+          <input id="sampleTarget" autocomplete="off" spellcheck="false" maxlength="30">
+        </label>
+        <p class="hint">The signer spelled the clip's label. Change a letter in the target to see how a mistake is flagged.</p>
+        <button class="primary" id="sampleScoreBtn" disabled>Score this clip</button>
+      </div>
+
+      <div class="result" id="result" hidden>
+        <div class="score-row">
+          <div class="score"><span id="scoreValue">–</span><small>/100</small></div>
+          <p class="message" id="message"></p>
+        </div>
+        <div class="letters" id="letters"></div>
+        <div class="legend">
+          <span class="dot ok"></span>clear <span class="dot unclear"></span>unclear <span class="dot bad"></span>wrong or missing
+          <span class="sep">·</span>click a letter to replay it
+        </div>
+        <div class="replay">
+          <canvas id="replayCanvas"></canvas>
+          <p id="replayCaption">Replay of the whole attempt</p>
+        </div>
+        <dl class="facts" id="facts"></dl>
+      </div>
+      <p class="error" id="error" hidden></p>
+    </section>
+  </main>
+
+  <footer>
+    A practice aid, not a translator: fingerspelling is one small part of ASL.
+    <span id="modelInfo"></span>
+  </footer>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

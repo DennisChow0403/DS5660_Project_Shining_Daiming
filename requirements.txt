@@ -7,3 +7,9 @@ kagglehub
 gdown        # OpenFS data from Google Drive
 matplotlib   # check_openfs.py --plot
 pytest
+
+# Training, scoring and the demo server
+torch
+fastapi
+uvicorn[standard]
+httpx        # FastAPI TestClient in tests/test_server.py

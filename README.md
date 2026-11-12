@@ -16,7 +16,8 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Conv baseline on a free Kaggle T4, full train, 8 epochs: **val CER 6.5%**, exact match 46.4% (3,000-clip val subset). About 50 s per epoch; the whole run used 0.25 GPU-hours (see [Results so far](#results-so-far)).
 - [x] Augmentation module with four modes (Shining); the ablation runs are still to do.
 - [x] Scoring module: word score, per-letter feedback, forced alignment, calibration. On held-out validation signers with synthetic mistakes it reaches word-level AUROC 0.95 (decode-and-compare baseline 0.78) and letter localization F1 0.95 (baseline 0.78); see [Scoring results](#scoring-results).
-- [ ] Models A and B, web demo, deployment
+- [x] Local demo prototype ([server/](server/), [web/](web/)): webcam practice with MediaPipe in the browser, plus recorded validation samples. Run `python -m server.app` and open http://localhost:8000.
+- [ ] Models A and B, webcam sanity check, online deployment
 
 ## How it works
 
@@ -342,8 +343,8 @@ fingercoach/
   scoring/negatives.py       #   synthetic wrong attempts with ground-truth error positions        [done]
   scoring/evaluate.py        #   python -m fingercoach.scoring.evaluate (validation only)          [done]
 tests/                       # pytest unit tests                                                  [done for the above]
-server/                      # FastAPI app (planned)
-web/                         # static front end with MediaPipe Tasks JS (planned)
+server/app.py                # FastAPI app: POST /api/score, recorded samples (python -m server.app)  [prototype]
+web/                         # static front end with MediaPipe Tasks JS (index.html, app.js)  [prototype]
 notebooks/                   # Kaggle notebooks (planned)
 ```
 
@@ -413,6 +414,17 @@ ssh -S ~/.ssh/cm-bluehive dzhou9@bluehive3.circ.rochester.edu 'cd ~/fingercoach 
 ```
 
 Results are written to `/scratch/dzhou9/fingercoach/runs/<name>/`, and logs to `~/fingercoach/logs/`.
+
+Evaluate scoring and run the local demo:
+
+```bash
+# Fits the word-score calibrator and the letter threshold on half of the validation signers (about 3 minutes on CPU)
+python -m fingercoach.scoring.evaluate --checkpoint runs/kaggle/conv-timing/run/best.pt \
+    --out runs/kaggle/conv-timing/scoring
+python -m server.app        # open http://localhost:8000 in Chrome or Safari
+```
+
+Pass another model with `--checkpoint` and `--calibration`; see [server/README.md](server/README.md) for options and the API.
 
 Build results:
 
@@ -487,7 +499,7 @@ Interfaces, so that work can proceed in parallel:
 - **Scoring:**
   - `scoring.score(log_probs, target, tokens, step_times, calibrator) -> {score, ok, reason, decoded, features, letters: [{char, conf, status, looks_like, sub_margin, del_margin, steps, t_start, t_end}]}`.
   - `scoring.Scorer(...)(landmarks, times, target)` runs the model first.
-- **API** (planned): `POST /score`; the JSON schema will be written in `server/README.md`.
+- **API:** `POST /api/score` with the target and per-frame landmarks in video pixels. The JSON schema is in [server/README.md](server/README.md).
 
 Workflow: one branch per feature, with pull requests reviewed by the other person.
 Kaggle notebooks are committed to `notebooks/`.
