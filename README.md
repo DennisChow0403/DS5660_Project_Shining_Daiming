@@ -504,8 +504,13 @@ python -m fingercoach.scoring.evaluate --checkpoint runs/kaggle/conformer-30ep/r
 python -m server.app        # open http://localhost:8000 in Chrome or Safari
 ```
 
-`results/*.json` summaries are committed. Per-clip predictions (`*.predictions.csv`) and checkpoints are not.
-The demo defaults to `runs/kaggle/conformer-30ep/`, so teammates need that folder: `run/best.pt` and `scoring/calibration.json`.
+`results/*.json` summaries are committed. Per-clip predictions (`*.predictions.csv`) are not.
+The two 30-epoch runs are committed under `runs/kaggle/` (`runs/` is gitignored, so they were added with `git add -f`):
+- `conformer-30ep/` (model A) and `conv-30ep/` (conv baseline).
+- Each has `run/best.pt` (weights, with the model config and alphabet), `run/config.json`, `run/metrics.jsonl` (per-epoch curves), `run/val_report.json`, `scoring/calibration.json` and `scoring/report.json`.
+- `last.pt`, logs and other runs stay local.
+
+The demo defaults to `runs/kaggle/conformer-30ep/`, so it runs from a fresh clone.
 
 Pass another model with `--checkpoint` and `--calibration`; see [server/README.md](server/README.md) for options and the API.
 

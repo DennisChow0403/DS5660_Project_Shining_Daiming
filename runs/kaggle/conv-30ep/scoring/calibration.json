@@ -1,0 +1,35 @@
+{
+  "features": [
+    "ll_per_char",
+    "min_log_conf"
+  ],
+  "weights": [
+    0.42638786537619155,
+    1.8475114902350707
+  ],
+  "bias": -1.2666143907070282,
+  "mean": [
+    -0.9368026363753633,
+    -6.867304576833982
+  ],
+  "std": [
+    0.6381594423215685,
+    4.266428018431651
+  ],
+  "info": {
+    "temperature": 1.6,
+    "flag_below": 0.005,
+    "unclear_below": 0.8,
+    "checkpoint": "runs/kaggle/conv-30ep/run/best.pt",
+    "calibration_signers": [
+      "001e",
+      "28d4",
+      "2b19",
+      "4e6b",
+      "a459",
+      "c6e5",
+      "d516"
+    ],
+    "note": "P(correct) with equal weight on correct and wrong attempts (50% prior)"
+  }
+}
