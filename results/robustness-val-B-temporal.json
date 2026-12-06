@@ -1,0 +1,261 @@
+{
+  "split": "validation",
+  "clips": 1149,
+  "signers": [
+    "1c15",
+    "5ce0",
+    "661f",
+    "aeed",
+    "c28d",
+    "d5fd",
+    "ebdb",
+    "f896"
+  ],
+  "calibration_signers_left_out": [
+    "001e",
+    "28d4",
+    "2b19",
+    "4e6b",
+    "a459",
+    "c6e5",
+    "d516"
+  ],
+  "bootstrap_rounds": 1000,
+  "seed": 0,
+  "models": {
+    "B-temporal": {
+      "checkpoint": "runs/kaggle/bigru-30ep-lr1e-3-temporal/run/best.pt",
+      "calibration": "runs/kaggle/bigru-30ep-lr1e-3-temporal/scoring/calibration.json",
+      "model": "bigru",
+      "model_args": {},
+      "conditions": {
+        "original": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.06053430479659988,
+            "cer_mean": 0.05984268536859906,
+            "exact": 0.536118363794604,
+            "cer_ci95": [
+              0.044727543437989827,
+              0.08320470762560268
+            ],
+            "frames_per_char": 7.0
+          },
+          "scoring": {
+            "word_auroc": 0.9603943641915133,
+            "word_auroc_by_kind": {
+              "substitute": 0.9907226248124339,
+              "confusable": 0.9853037529891282,
+              "skip": 0.9791865026613372,
+              "extra": 0.8654000413573387,
+              "swap": 0.9813588991373283
+            },
+            "baseline_word_auroc": 0.7983413889248683,
+            "mean_score_correct": 84.33816621345643,
+            "mean_score_wrong": 21.962911166138035,
+            "letter_f1": 0.9432784415025294,
+            "letter_precision": 0.9333333333333333,
+            "letter_recall": 0.953437771975631,
+            "correct_attempts_with_red": 0.04960835509138381,
+            "unscorable_too_short": {}
+          },
+          "seconds": 193.9
+        },
+        "speed 0.5x": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.0710989678202793,
+            "cer_mean": 0.07042285889964364,
+            "exact": 0.4734551784160139,
+            "cer_ci95": [
+              0.05317203835949707,
+              0.09670736119348025
+            ],
+            "frames_per_char": 13.923076923076923
+          },
+          "scoring": {
+            "word_auroc": 0.9527105342292576,
+            "word_auroc_by_kind": {
+              "substitute": 0.9894137332118367,
+              "confusable": 0.9848644259472611,
+              "skip": 0.9668595918348797,
+              "extra": 0.8482223540203347,
+              "swap": 0.9741925661319754
+            },
+            "baseline_word_auroc": 0.775065539262582,
+            "mean_score_correct": 81.45509088850902,
+            "mean_score_wrong": 19.763015305490416,
+            "letter_f1": 0.9256145578376078,
+            "letter_precision": 0.9058529473026453,
+            "letter_recall": 0.9462576153176675,
+            "correct_attempts_with_red": 0.06962576153176675,
+            "unscorable_too_short": {}
+          },
+          "seconds": 260.0
+        },
+        "speed 0.75x": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.0588949605343048,
+            "cer_mean": 0.058521147186526706,
+            "exact": 0.5291557876414273,
+            "cer_ci95": [
+              0.04453406362545018,
+              0.07826642162269154
+            ],
+            "frames_per_char": 9.307692307692308
+          },
+          "scoring": {
+            "word_auroc": 0.9603596725044141,
+            "word_auroc_by_kind": {
+              "substitute": 0.9914308503023403,
+              "confusable": 0.9869686509857211,
+              "skip": 0.9772648255833771,
+              "extra": 0.8651319003697164,
+              "swap": 0.9810021352809155
+            },
+            "baseline_word_auroc": 0.8047510947196677,
+            "mean_score_correct": 83.65980664827575,
+            "mean_score_wrong": 20.737254679260477,
+            "letter_f1": 0.9368140649973361,
+            "letter_precision": 0.9179369388181249,
+            "letter_recall": 0.9564838990426457,
+            "correct_attempts_with_red": 0.06266318537859007,
+            "unscorable_too_short": {}
+          },
+          "seconds": 452.1
+        },
+        "speed 1.25x": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.0726775956284153,
+            "cer_mean": 0.07245221072145784,
+            "exact": 0.48912097476066146,
+            "cer_ci95": [
+              0.05135104832380312,
+              0.10363682663480825
+            ],
+            "frames_per_char": 5.615384615384615
+          },
+          "scoring": {
+            "word_auroc": 0.9475437452327335,
+            "word_auroc_by_kind": {
+              "substitute": 0.9859665308540139,
+              "confusable": 0.9775420560960035,
+              "skip": 0.9735600866837701,
+              "extra": 0.8267847092980538,
+              "swap": 0.973865343231826
+            },
+            "baseline_word_auroc": 0.7710131260315664,
+            "mean_score_correct": 82.25172768233804,
+            "mean_score_wrong": 23.546295675491553,
+            "letter_f1": 0.9277434730798397,
+            "letter_precision": 0.9238403451995685,
+            "letter_recall": 0.9316797214969539,
+            "correct_attempts_with_red": 0.0557006092254134,
+            "unscorable_too_short": {}
+          },
+          "seconds": 293.8
+        },
+        "speed 1.5x": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.09854280510018215,
+            "cer_mean": 0.0967712447865065,
+            "exact": 0.40382941688424717,
+            "cer_ci95": [
+              0.06721019586462033,
+              0.14209637615274712
+            ],
+            "frames_per_char": 4.6923076923076925
+          },
+          "scoring": {
+            "word_auroc": 0.9256941363569144,
+            "word_auroc_by_kind": {
+              "substitute": 0.9744061699695729,
+              "confusable": 0.9616778051220989,
+              "skip": 0.9593435285341291,
+              "extra": 0.7772430107233671,
+              "swap": 0.9558294532423471
+            },
+            "baseline_word_auroc": 0.7324190103541653,
+            "mean_score_correct": 78.69891621224254,
+            "mean_score_wrong": 25.6178257145253,
+            "letter_f1": 0.8882521489971346,
+            "letter_precision": 0.8997544094663987,
+            "letter_recall": 0.8770402611534276,
+            "correct_attempts_with_red": 0.06788511749347259,
+            "unscorable_too_short": {
+              "skip": 1
+            }
+          },
+          "seconds": 1609.5
+        },
+        "15 fps": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.08178506375227687,
+            "cer_mean": 0.08147725727547701,
+            "exact": 0.44734551784160137,
+            "cer_ci95": [
+              0.06024060054460404,
+              0.11285906097249523
+            ],
+            "frames_per_char": 7.0
+          },
+          "scoring": {
+            "word_auroc": 0.9495723757215757,
+            "word_auroc_by_kind": {
+              "substitute": 0.988323747671756,
+              "confusable": 0.9811074222788803,
+              "skip": 0.9706082634386733,
+              "extra": 0.8341343477243238,
+              "swap": 0.9736880974942452
+            },
+            "baseline_word_auroc": 0.7564617054524273,
+            "mean_score_correct": 81.59236203114844,
+            "mean_score_wrong": 23.12010062741335,
+            "letter_f1": 0.9164938325510316,
+            "letter_precision": 0.9196056955093099,
+            "letter_recall": 0.9134029590948651,
+            "correct_attempts_with_red": 0.057441253263707574,
+            "unscorable_too_short": {}
+          },
+          "seconds": 198.0
+        },
+        "24 fps": {
+          "recognition": {
+            "n": 1149,
+            "cer": 0.06794171220400728,
+            "cer_mean": 0.06734858171870918,
+            "exact": 0.5056570931244561,
+            "cer_ci95": [
+              0.050498359646941236,
+              0.09252726566969444
+            ],
+            "frames_per_char": 7.076923076923077
+          },
+          "scoring": {
+            "word_auroc": 0.9575402533402111,
+            "word_auroc_by_kind": {
+              "substitute": 0.9904772076373219,
+              "confusable": 0.9844038900137176,
+              "skip": 0.9775534180022587,
+              "extra": 0.8555007911674055,
+              "swap": 0.9797659598803515
+            },
+            "baseline_word_auroc": 0.7807764120766459,
+            "mean_score_correct": 83.53525431050561,
+            "mean_score_wrong": 22.336246426162568,
+            "letter_f1": 0.9360458824802511,
+            "letter_precision": 0.9311087190527448,
+            "letter_recall": 0.9410356832027851,
+            "correct_attempts_with_red": 0.050478677110530897,
+            "unscorable_too_short": {}
+          },
+          "seconds": 205.8
+        }
+      }
+    }
+  }
+}

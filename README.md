@@ -539,28 +539,30 @@ Results:
 #### Robustness: signing speed and camera frame rate
 
 **Setup.**
-- Command: `python -m fingercoach.robustness`. Results: [results/robustness-val.json](results/robustness-val.json).
+- Command: `python -m fingercoach.robustness`. Results: [results/robustness-val.json](results/robustness-val.json) (A, B) and [results/robustness-val-B-temporal.json](results/robustness-val-B-temporal.json) (final B).
 - Clips: 1,149 letters-only clips from the 8 scoring evaluation signers, so each model's frozen calibration stays out of sample. Same synthetic mistakes as in [Scoring results](#scoring-results).
 - Speed: the landmark sequence is time-stretched (0.5× = signing twice as slowly).
 - Frame rate: the clip is resampled to 15 or 24 fps, as a slower camera would deliver it, then back to 30 fps as the server does.
-- Neither model was trained with augmentation.
+- Model A and model B (lr 1e-3) were trained without augmentation; the final B with temporal augmentation (0.8–1.2× speed, up to 5% dropped frames).
 
 CER [95% CI] (signer bootstrap); in parentheses, word AUROC and the share of correct attempts with a red letter.
 
-| Condition | Model A | Model B (lr 1e-3) |
-|---|---|---|
-| original (30 fps, 7 frames per letter) | 5.42% [3.8, 7.7] (0.958, 4.4%) | 6.45% [4.5, 9.1] (0.955, 6.0%) |
-| speed 0.5× (14 frames per letter) | 7.93% [6.2, 10.3] (0.933, 9.1%) | 8.97% [6.5, 12.2] (0.941, 9.7%) |
-| speed 0.75× | 5.88% [4.4, 7.9] (0.954, 5.9%) | 6.45% [4.7, 8.8] (0.953, 7.4%) |
-| speed 1.25× | 7.07% [4.9, 10.3] (0.942, 5.1%) | 8.43% [5.7, 12.3] (0.935, 8.4%) |
-| speed 1.5× (4.7 frames per letter) | 8.80% [6.1, 12.8] (0.915, 7.0%) | 11.51% [7.9, 16.5] (0.908, 11.1%) |
-| camera 24 fps | 6.39% [4.3, 9.2] (0.955, 5.0%) | 7.17% [5.0, 10.0] (0.950, 6.4%) |
-| camera 15 fps | 7.32% [4.9, 10.4] (0.946, 6.1%) | 8.71% [6.2, 12.2] (0.942, 6.5%) |
+| Condition | Model A | Model B (lr 1e-3) | Model B, final (temporal augmentation) |
+|---|---|---|---|
+| original (30 fps, 7 frames per letter) | 5.42% [3.8, 7.7] (0.958, 4.4%) | 6.45% [4.5, 9.1] (0.955, 6.0%) | 6.05% [4.5, 8.3] (0.960, 5.0%) |
+| speed 0.5× (14 frames per letter) | 7.93% [6.2, 10.3] (0.933, 9.1%) | 8.97% [6.5, 12.2] (0.941, 9.7%) | 7.11% [5.3, 9.7] (0.953, 7.0%) |
+| speed 0.75× | 5.88% [4.4, 7.9] (0.954, 5.9%) | 6.45% [4.7, 8.8] (0.953, 7.4%) | 5.89% [4.5, 7.8] (0.960, 6.3%) |
+| speed 1.25× | 7.07% [4.9, 10.3] (0.942, 5.1%) | 8.43% [5.7, 12.3] (0.935, 8.4%) | 7.27% [5.1, 10.4] (0.948, 5.6%) |
+| speed 1.5× (4.7 frames per letter) | 8.80% [6.1, 12.8] (0.915, 7.0%) | 11.51% [7.9, 16.5] (0.908, 11.1%) | 9.85% [6.7, 14.2] (0.926, 6.8%) |
+| camera 24 fps | 6.39% [4.3, 9.2] (0.955, 5.0%) | 7.17% [5.0, 10.0] (0.950, 6.4%) | 6.79% [5.1, 9.3] (0.958, 5.0%) |
+| camera 15 fps | 7.32% [4.9, 10.4] (0.946, 6.1%) | 8.71% [6.2, 12.2] (0.942, 6.5%) | 8.18% [6.0, 11.3] (0.950, 5.7%) |
 
 - **Slower signing is tolerated, faster signing is not.** Down to 0.75× CER barely moves. At 1.5× it rises by about 60% for A and 80% for B: with under 5 frames per letter, short letters fall between the stride-2 output steps.
 - **Learners sign slowly, which is the easier direction.** But 0.5× still costs 2.5 points, so the speed range in training (FSboard signers are fluent) matters.
 - **A 15 fps camera costs 1.9 (A) to 2.3 (B) points.** The app should ask for 30 fps; 24 fps is nearly free.
 - **Scoring degrades more gently than recognition.** Word AUROC stays at 0.91 or above in every condition, against 0.71–0.82 for decode-and-compare.
+- **Temporal augmentation makes model B more robust, most where it is needed.** The final B beats B without augmentation in every condition. The gain grows with the distortion: 0.4 points on original clips, 1.9 at 0.5× and 1.7 at 1.5×. At 0.5×, CER rises by only 1.1 points over its own original, against 2.5 without augmentation. Training saw only 0.8–1.2×.
+- **On slow signing, the final B now matches or beats A** (0.5×: 7.11% vs 7.93%). A stays ahead on original clips and fast signing; 1.5× is still the weak spot of both. These comparisons are point estimates: the robustness script does not pair models.
 
 **Does augmentation help here?** Same conditions, run on the ablation checkpoints (conv, 20k training clips, seed 0; see [Augmentation ablation](#augmentation-ablation)).
 - Clips: all 2,349 letters-only validation clips from 15 signers, recognition only, since these runs have no calibration. CER is therefore not comparable with the A/B table above.
