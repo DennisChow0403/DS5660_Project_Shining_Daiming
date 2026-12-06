@@ -2,6 +2,8 @@
 
 A FastAPI app ([app.py](app.py)) that serves the front end in [`web/`](../web) and scores fingerspelling attempts.
 
+The online app needs no server: it runs the same pipeline in the browser (see [Deployment](../README.md#deployment)). This server is the local backup.
+
 **Pipeline.**
 1. The browser runs MediaPipe HandLandmarker (Tasks JS) on the webcam. It is loaded from `web/vendor/` if `scripts/fetch_web_assets.py` has put local copies there, otherwise from the CDNs.
 2. The browser sends **hand landmarks only** to the server.

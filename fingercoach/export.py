@@ -8,8 +8,12 @@ same contract as `CTCModel.forward`. Train-set feature statistics are buffers,
 so they are part of the graph. Pass unpadded clips: the bidirectional GRU of
 model B packs padded batches in PyTorch, which ONNX cannot express, so in the
 graph it runs over the padding (one clip at a time, as the server scores, is exact).
+
+The TorchScript exporter is used on every torch version: the dynamo exporter, the
+default from torch 2.9, cannot export the GRU and stores weights in a separate file.
 """
 import argparse
+import inspect
 import os
 
 import numpy as np
@@ -27,11 +31,12 @@ def export_onnx(model, path, num_features=preprocess.NUM_FEATURES, frames=180, o
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     features = torch.randn(1, frames, num_features)
     lengths = torch.tensor([frames])
+    legacy = {"dynamo": False} if "dynamo" in inspect.signature(torch.onnx.export).parameters else {}
     with torch.no_grad():
         torch.onnx.export(model, (features, lengths), path, input_names=["features", "lengths"],
                           output_names=["log_probs", "out_lengths"], opset_version=opset,
                           dynamic_axes={"features": {0: "batch", 1: "frames"}, "lengths": {0: "batch"},
-                                        "log_probs": {0: "batch", 1: "steps"}, "out_lengths": {0: "batch"}})
+                                        "log_probs": {0: "batch", 1: "steps"}, "out_lengths": {0: "batch"}}, **legacy)
     return os.path.getsize(path)
 
 

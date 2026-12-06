@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FingerCoach</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
   <header>
@@ -33,7 +33,7 @@
         <canvas id="sampleCanvas"></canvas>
         <div class="camera-note small">Hand landmarks of a Deaf signer from the FSboard validation set (no video, no face).</div>
       </div>
-      <p class="privacy">Video stays in your browser. Only 21 hand points per frame are sent to the server.</p>
+      <p class="privacy" id="privacy">Video stays in your browser. Only 21 hand points per frame are sent to the server.</p>
     </section>
 
     <section class="panel">
@@ -82,6 +82,6 @@
     <span id="modelInfo"></span>
   </footer>
 
-  <script type="module" src="/static/app.js"></script>
+  <script type="module" src="static/app.js"></script>
 </body>
 </html>

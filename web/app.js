@@ -1,10 +1,19 @@
-// FingerCoach front end: MediaPipe HandLandmarker in the browser, scoring on the local server.
-// Only hand landmarks are sent (POST /api/score); the video never leaves the page.
-// MediaPipe comes from web/vendor/ when `python scripts/fetch_web_assets.py` has put local copies there
+// FingerCoach front end: MediaPipe HandLandmarker in the browser, scoring by one of two backends.
+// - Server (python -m server.app): only hand landmarks are sent (POST /api/score); the video never leaves the page.
+// - Browser (the static site from scripts/build_pages.py, e.g. on GitHub Pages): its page carries
+//   <meta name="fingercoach-backend" content="browser">, model/config.json sits next to static/, and the
+//   recognizer and scorer run in this page (engine.js, infer-worker.js). Nothing is sent anywhere.
+// MediaPipe comes from static/vendor/ when `python scripts/fetch_web_assets.py` has put local copies there
 // (the demo then needs no internet), otherwise from the CDNs.
+import { Coach, replay } from "./engine.js";
+
 const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";  // version: see scripts/fetch_web_assets.py
-const VENDOR = "/static/vendor";
-const OFFLINE = await fetch(`${VENDOR}/hand_landmarker.task`, { method: "HEAD" }).then((r) => r.ok, () => false);
+const VENDOR = new URL("vendor", import.meta.url).href;
+const MODEL_DIR = new URL("../model/", import.meta.url);
+// scripts/build_pages.py marks the static site's page; under the server there is no marker.
+const BROWSER = document.querySelector('meta[name="fingercoach-backend"]')?.content === "browser";
+const pageConfig = BROWSER ? await fetch(new URL("config.json", MODEL_DIR)).then((r) => r.json(), () => null) : null;
+const OFFLINE = !BROWSER && await fetch(`${VENDOR}/hand_landmarker.task`, { method: "HEAD" }).then((r) => r.ok, () => false);
 const { FilesetResolver, HandLandmarker } = await import(`${OFFLINE ? VENDOR : CDN}/vision_bundle.mjs`);
 
 const VISION_WASM = `${OFFLINE ? VENDOR : CDN}/wasm`;
@@ -28,12 +37,7 @@ const state = { mode: "webcam", landmarker: null, recording: false, counting: fa
   target: "", lastVideoTime: -1, samples: null, sampleId: null, result: null, handSeen: null,
   preview: false, previewBusy: false, lastPreview: 0 };
 
-// ---------- helpers ----------
-
-function cleanTarget(text) {
-  const t = text.toLowerCase().trim().split(/\s+/).join(" ");
-  return /^[a-z]+( [a-z]+)*$/.test(t) && t.length <= 30 ? t : null;
-}
+// ---------- backends ----------
 
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {
@@ -41,6 +45,76 @@ async function api(path, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Server error ${res.status}`);
   return data;
+}
+
+function serverBackend() {
+  return {
+    local: false,
+    ready: Promise.resolve(),
+    info: () => api("/api/info"),
+    score: (target, frames) => api("/api/score", { target, frames }),
+    preview: (frames) => api("/api/preview", { frames }),
+    samples: () => api("/api/samples"),
+    sample: (id) => api(`/api/samples/${id}`),
+    scoreSample: (id, target) => api(`/api/samples/${id}/score`, { target }),
+  };
+}
+
+// The static site: the recognizers run in a worker (ONNX Runtime Web), everything else in engine.js.
+function browserBackend(config) {
+  const worker = new Worker(new URL("infer-worker.js", import.meta.url), { type: "module" });
+  const pending = new Map();
+  let nextId = 0;
+  worker.onmessage = ({ data }) => {
+    const p = pending.get(data.id);
+    pending.delete(data.id);
+    if (data.error) p.reject(new Error(data.error)); else p.resolve(data);
+  };
+  worker.onerror = (e) => {
+    for (const p of pending.values()) p.reject(new Error(e.message || "The model worker failed to start."));
+    pending.clear();
+  };
+  const call = (msg, transfer = []) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ ...msg, id }, transfer);
+  });
+  const load = async (name, spec) => {
+    await call({ op: "load", name, url: new URL(spec.file, MODEL_DIR).href });
+    return { tokens: spec.tokens, stride: spec.stride,
+      infer: (features, frames) => call({ op: "run", name, features, frames }, [features.buffer]) };
+  };
+  const ready = load("model", config.model).then((model) => new Coach({ model, calibration: config.calibration }));
+  if (config.preview) {  // after the scoring model; the page works without it
+    ready.then(async (coach) => { coach.preview = await load("preview", config.preview); }).catch(() => {});
+  }
+  const samples = config.samples
+    ? fetch(new URL(config.samples, MODEL_DIR)).then((r) => r.json()).catch(() => []) : Promise.resolve([]);
+  const sample = async (id) => {
+    const s = (await samples)[id];
+    if (!s) throw new Error("No such sample.");
+    return s;
+  };
+  return {
+    local: true,
+    ready,
+    info: async () => ({ ...config.info, preview: Boolean(config.preview), samples: (await samples).length }),
+    score: async (target, frames) => (await ready).scoreFrames(target, frames),
+    preview: async (frames) => (await ready).previewText(frames),
+    samples: async () => (await samples).map((s, id) => ({ id, label: s.label })),
+    sample: async (id) => { const s = await sample(id); return { id, label: s.label, replay: replay(s.landmarks, s.times) }; },
+    scoreSample: async (id, target) => (await ready).scoreSample(await sample(id), target, id),
+  };
+}
+
+const backend = pageConfig ? browserBackend(pageConfig) : serverBackend();
+globalThis.fingercoach = { backend };  // for the browser console and automated checks
+
+// ---------- helpers ----------
+
+function cleanTarget(text) {
+  const t = text.toLowerCase().trim().split(/\s+/).join(" ");
+  return /^[a-z]+( [a-z]+)*$/.test(t) && t.length <= 30 ? t : null;
 }
 
 function showError(text) { $("error").textContent = text; $("error").hidden = !text; }
@@ -98,7 +172,9 @@ const samplePlayer = new Player($("sampleCanvas"));
 async function startCamera() {
   const note = $("cameraNote");
   if (!navigator.mediaDevices?.getUserMedia) {
-    note.textContent = "This browser cannot open the camera here. Use Chrome or Safari on http://localhost, or try the recorded samples.";
+    note.textContent = backend.local
+      ? "This browser cannot open the camera here. Use a recent Chrome, Edge or Safari."
+      : "This browser cannot open the camera here. Use Chrome or Safari on http://localhost, or try the recorded samples.";
     return;
   }
   try {
@@ -120,6 +196,15 @@ async function startCamera() {
   } catch (e) {
     note.textContent = `Could not load the hand tracker (${e.message}). It is downloaded from the internet on first use.`;
     return;
+  }
+  if (backend.local) {
+    note.textContent = "Loading the recognizer…";
+    try {
+      await backend.ready;
+    } catch (e) {
+      note.textContent = `Could not load the recognizer (${e.message}). Reload the page to try again.`;
+      return;
+    }
   }
   note.textContent = "Show your signing hand to the camera.";
   $("recordBtn").disabled = false;
@@ -165,7 +250,7 @@ function maybePreview(now) {
   if (!state.preview || state.previewBusy || now - state.lastPreview < PREVIEW_MS) return;
   state.previewBusy = true;
   state.lastPreview = now;
-  api("/api/preview", { frames: state.frames.slice() })
+  backend.preview(state.frames.slice())
     .then((r) => { if (state.recording) $("preview").textContent = r.text ? r.text.toUpperCase().slice(-18) : "…"; })
     .catch(() => {})
     .finally(() => { state.previewBusy = false; });
@@ -202,7 +287,7 @@ async function stopRecording() {
   $("recordBtn").classList.remove("recording");
   Object.assign($("recordBtn"), { disabled: true, textContent: "Scoring…" });
   try {
-    render(await api("/api/score", { target: state.target, frames: state.frames }));
+    render(await backend.score(state.target, state.frames));
   } catch (e) {
     showError(e.message);
   } finally {
@@ -256,7 +341,7 @@ function render(result, signed = null) {
   if (signed) facts.push(["Signer spelled", `“${signed}”`]);
   if (result.frames) facts.push(["Hand visible", `${result.hand_frames} of ${result.frames} frames (${result.fps} fps)`]);
   if (result.mirrored) facts.push(["Left hand", "mirrored to right-hand geometry"]);
-  if (result.latency_ms != null) facts.push(["Server time", `${result.latency_ms} ms`]);
+  if (result.latency_ms != null) facts.push([backend.local ? "Scoring time" : "Server time", `${result.latency_ms} ms`]);
   $("facts").innerHTML = facts.map(([k, v]) => `<dt>${k}</dt><dd></dd>`).join("");
   [...$("facts").querySelectorAll("dd")].forEach((dd, i) => { dd.textContent = facts[i][1]; });
 
@@ -287,7 +372,7 @@ function replayLetter(i) {
 
 async function loadSamples() {
   if (state.samples) return;
-  state.samples = await api("/api/samples");
+  state.samples = await backend.samples();
   const select = $("sampleSelect");
   select.innerHTML = state.samples.map((s) => `<option value="${s.id}"></option>`).join("");
   [...select.options].forEach((o, i) => { o.textContent = state.samples[i].label; });
@@ -299,7 +384,7 @@ async function loadSamples() {
 }
 
 async function showSample(id) {
-  const s = await api(`/api/samples/${id}`);
+  const s = await backend.sample(id);
   state.sampleId = id;
   $("sampleTarget").value = s.label;
   $("sampleScoreBtn").disabled = false;
@@ -312,7 +397,7 @@ async function scoreSample() {
   const btn = $("sampleScoreBtn");
   Object.assign(btn, { disabled: true, textContent: "Scoring…" });
   try {
-    const result = await api(`/api/samples/${state.sampleId}/score`, { target });
+    const result = await backend.scoreSample(state.sampleId, target);
     render(result, result.signed);
   } catch (e) {
     showError(e.message);
@@ -347,9 +432,14 @@ document.addEventListener("keydown", (e) => {
   if (e.code === "Space" && !typing && state.mode === "webcam" && !$("recordBtn").disabled) { e.preventDefault(); toggleRecording(); }
 });
 
-api("/api/info").then((info) => {
+if (backend.local) {
+  $("privacy").textContent = "Everything runs in this browser: the video, the hand points and your scores never leave your computer.";
+}
+backend.info().then((info) => {
   state.preview = Boolean(info.preview);
   const params = info.params ? `${(info.params / 1e6).toFixed(2)}M parameters` : "";
-  $("modelInfo").textContent = `Model: ${info.model}${params ? ", " + params : ""}${info.epochs ? `, ${info.epochs} epochs` : ""}.`;
+  $("modelInfo").textContent = `Model: ${info.model}${params ? ", " + params : ""}${info.epochs ? `, ${info.epochs} epochs` : ""}`
+    + (backend.local ? ", running in your browser." : ".");
+  if (backend.local && !info.samples) document.querySelector(".tabs").hidden = true;  // webcam only
 }).catch(() => {});
 startCamera();

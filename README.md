@@ -20,11 +20,11 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Model A (Conformer-lite, 3.2M parameters), 30 epochs on a Kaggle T4 (42 min). On the full validation split: **CER 4.25%** [3.19, 5.35], against 6.10% for the conv baseline trained the same way. The paired difference, −1.86 points [−2.20, −1.55], favours model A in every signer bootstrap sample. See [Results so far](#results-so-far). The demo now uses model A.
 - [x] Model B (BiGRU, 3.05M parameters) and its causal streaming variant (2.98M), with tests (Shining). Trained on Kaggle T4s (30 epochs, about 30 minutes each); lr 1e-3 chosen on validation. The final B adds temporal augmentation: full validation **CER 4.73%** [3.61, 5.90] (5.21% without), 0.48 points [0.35, 0.63] behind model A in a paired comparison (conv baseline: 6.10%). The streaming variant (CER 7.38%) drives a live preview in the demo (`--preview-checkpoint`). Error analysis per letter, double letters and signers. See [Results so far](#results-so-far).
 - [x] Experiment tooling, all run except the webcam check (results below): robustness to signing speed and camera fps (`fingercoach.robustness`), HandLandmarker re-extraction (`scripts/handlandmarker_check.py`), ONNX export and latency (`scripts/benchmark.py`), webcam attempt recording and rescoring (`scripts/webcam_check.py`), test-split scoring with a frozen calibration. See the [runbook](#remaining-experiments-runbook).
-- [x] Hugging Face Space packaging (`scripts/deploy_space.py`, `deploy/huggingface/`); not published yet.
+- [x] **Online app: https://dennischow0403.github.io/fingercoach/** (GitHub Pages). Hand tracking, model A, the scorer and the live preview from streaming B all run in the browser; nothing is sent to a server. `web/engine.js` ports the server's pipeline to JavaScript and reproduces its results on 1,360 attempts from 200 validation clips. See [Deployment](#deployment). The Hugging Face Space packaging (`scripts/deploy_space.py`) stays as an alternative.
 - [x] Paired comparison of conv, A, B and B streaming on the full validation split; error analysis for all four; robustness to signing speed and camera fps; HandLandmarker vs training landmarks with both models. See [Results so far](#results-so-far).
 - [x] Final test-split evaluation, run once: CER 4.20% for model A, 4.57% for model B (final), 5.91% for the conv baseline; see [Test split](#test-split-final-models-run-once).
 - [x] The demo runs offline: `scripts/fetch_web_assets.py` puts MediaPipe in `web/vendor/`.
-- [ ] Webcam rehearsal before the presentation (5-minute talk and live local demo). Not planned: publishing the Space, ablation seeds 1–2, model A with temporal augmentation.
+- [ ] Webcam rehearsal before the presentation (5-minute talk and live local demo). Not planned: the Hugging Face Space (the static site replaces it), ablation seeds 1–2, model A with temporal augmentation.
 
 ## How it works
 
@@ -629,6 +629,45 @@ Command: `python scripts/benchmark.py --untrained`; results in [results/benchmar
 - Every model scores a clip in well under 0.2 s on this slow laptop.
 - The earlier CPU latency above (conv 59–67 ms, model A 72–90 ms) was measured on another laptop with another setup, so the two sets of numbers are not directly comparable.
 
+## Deployment
+
+| | Online app | Local backup |
+|---|---|---|
+| Open | https://dennischow0403.github.io/fingercoach/ | `python -m server.app`, then http://localhost:8000 |
+| Recognizer and scorer run | in the browser (ONNX Runtime Web, WebAssembly) | in the local Python server (PyTorch) |
+| Sent over the network | nothing | hand landmarks, to localhost only |
+| Recorded samples tab | hidden (the clips are not published) | yes, from `data/processed/validation.npz` |
+
+Both use the same front end ([web/](web/)), model A for scoring and model B's streaming variant for the live preview.
+
+### Online app (GitHub Pages)
+
+GitHub Pages only serves files, so the page does the server's work itself:
+1. MediaPipe HandLandmarker tracks the hand, as in the local demo.
+2. [web/engine.js](web/engine.js) runs the server's preprocessing and scorer, ported function by function from `data/preprocess.py`, `ctc.py`, `scoring/core.py`, `scoring/align.py`, `scoring/calibration.py` and `server/app.py`.
+3. Model A (ONNX, 12.8 MB) scores the attempt, and streaming B (11.9 MB) gives the live preview. Both run with ONNX Runtime Web in a worker ([web/infer-worker.js](web/infer-worker.js)), so inference never blocks hand tracking.
+
+**Checked against the server.** Command: `python scripts/web_parity.py` (needs Node; once: `cd tests/web && npm install`).
+- Input: 200 letters-only validation clips, each turned into browser frames:
+  - drawn into a 1280×720 video at a random size and place, mirrored for some clips;
+  - 24 or 30 fps with timestamp jitter, and 5% of the frames without a hand.
+- Each clip is scored against its label and two synthetic mistakes. Recorded-sample scoring, live previews and invalid inputs are included: 1,360 results with 16,744 letters.
+- Every result matches the server: transcript, word score, letter statuses (all four kinds occur), "looks like" letters, aligned steps and replay times. Letter confidences differ by at most 6e-6 (ONNX Runtime vs PyTorch).
+- The same comparison in headless Chrome, through the page's own worker and ONNX Runtime Web, matches on all 78 attempts tried.
+- [tests/test_web_engine.py](tests/test_web_engine.py) runs a small synthetic version of the check.
+
+**Speed.** In Chrome on an Apple M1 laptop, scoring an attempt takes 54 ms (median), 0.3 s at most. WebAssembly runs single-threaded here, because GitHub Pages cannot send the headers that threads need. The first visit downloads about 50 MB: the two models, ONNX Runtime and MediaPipe. Later visits load them from the browser cache.
+
+**Rebuild and publish.**
+
+```bash
+python scripts/build_pages.py --out ~/Personal_website/DennisChow0403.github.io/fingercoach   # exports and checks the ONNX models
+cd ~/Personal_website/DennisChow0403.github.io && git add fingercoach && git commit -m "Update FingerCoach" && git push
+```
+
+`python scripts/build_pages.py` alone builds into `build/pages/`; try that with `python -m http.server -d build/pages 8001`.
+`--samples` adds the recorded samples. They derive from OpenFS (non-commercial research use), so decide as a team before publishing them.
+
 ## Repository layout
 
 ```
@@ -641,6 +680,8 @@ scripts/benchmark.py         # parameters, ONNX size, CPU latency of recognizers
 scripts/webcam_check.py      # rescore webcam attempts recorded with server --record-dir          [done]
 scripts/summarize_runs.py    # table of training runs by augmentation mode, paired with "none" by seed  [done]
 scripts/deploy_space.py      # assemble and push the Hugging Face Space (deploy/huggingface/)     [done]
+scripts/build_pages.py       # the static site (GitHub Pages): ONNX models + web app, scored in the browser  [done]
+scripts/web_parity.py        # checks web/engine.js against the server, field by field          [done]
 fingercoach/
   data/preprocess.py         #   stage 1 normalize_clip + stage 2 featurize (training and server)   [done]
   data/fsboard.py            #   FSboard metadata, OpenFS reader, processed-split I/O, vocab       [done]
@@ -663,7 +704,9 @@ fingercoach/
   scoring/evaluate.py        #   python -m fingercoach.scoring.evaluate (validation; test with a frozen calibration)  [done]
 tests/                       # pytest unit tests                                                  [done for the above]
 server/app.py                # FastAPI app: POST /api/score, recorded samples, attempt recording (python -m server.app)  [prototype]
-web/                         # static front end with MediaPipe Tasks JS (index.html, app.js)  [prototype]
+web/                         # front end with MediaPipe Tasks JS (index.html, app.js); engine.js and
+                             #   infer-worker.js score in the browser on the static site          [done]
+tests/web/                   # Node runner for scripts/web_parity.py (onnxruntime-node)
 notebooks/                   # Kaggle notebooks (planned)
 ```
 
@@ -922,7 +965,7 @@ These come from the DS 5660 Final Project Instruction (local copy is gitignored)
   - Daiming also has access to A100s on the University of Rochester BlueHive cluster (SLURM). We use them to run experiments in parallel, never as a requirement: everything stays runnable on Kaggle.
 - **Data.** We use a public dataset with documented provenance, license, splits, leakage, class balance and bias. We do not build our own dataset: the self-recorded webcam clips are only a small deployment sanity check of a few dozen words.
 - **Individual accountability.** Each student needs an identifiable technical contribution (a model, experiments or evaluation), not only the website or the report. Reports (`FirstName_LastName_VUID_Report.md`) and videos (`FirstName_LastName_VUID_Video.mp4`, 3–8 minutes) are individual and must differ.
-- **Deployment.** We need a working URL with real model inference and a local runnable backup. Browser camera access requires HTTPS, so we will use Hugging Face Spaces (free CPU) or a static page with in-browser ONNX inference.
+- **Deployment.** We need a working URL with real model inference and a local runnable backup. Browser camera access requires HTTPS. We chose a static page with in-browser ONNX inference on GitHub Pages, https://dennischow0403.github.io/fingercoach/; the local server is the backup. See [Deployment](#deployment).
 - **Gen-AI use** must be explained in both the report and the video. Log it as you go in [docs/genai_log.md](docs/genai_log.md).
 
 ## Milestones

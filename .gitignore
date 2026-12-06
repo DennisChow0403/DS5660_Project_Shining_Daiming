@@ -35,3 +35,6 @@ results/*.predictions.csv
 
 # MediaPipe copies for offline demos (scripts/fetch_web_assets.py)
 web/vendor/
+
+# Node tooling for scripts/web_parity.py
+tests/web/node_modules/
