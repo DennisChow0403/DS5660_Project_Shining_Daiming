@@ -58,16 +58,7 @@ class Augmenter:
             raise ValueError("Expected finite landmarks and strictly increasing times")
         if self.changes_length and len(x) > 1 and rng.random() < self.temporal_probability:
             speed = rng.uniform(self.speed_min, self.speed_max)
-            positions = np.linspace(0, len(x) - 1, int(np.ceil((len(x) - 1) / speed)) + 1)
-            lo = np.floor(positions).astype(int)
-            hi = np.ceil(positions).astype(int)
-            # Keep observed frames, but never invent poses inside detection gaps.
-            keep = (lo == hi) | ((t[hi] - t[lo]) <= self.gap_seconds)
-            lo, hi, positions = lo[keep], hi[keep], positions[keep]
-            weight = positions - lo
-            new_x = x[lo] * (1 - weight[:, None, None]) + x[hi] * weight[:, None, None]
-            new_t = t[lo] * (1 - weight) + t[hi] * weight
-            new_t = t[0] + (new_t - t[0]) / speed
+            new_x, new_t = stretch(x, t, speed, self.gap_seconds)
             keep = rng.random(len(new_x)) >= rng.uniform(0, self.drop_max)
             keep[0] = keep[-1] = True
             x, t = new_x[keep].astype(np.float32), new_t[keep].astype(np.float32)
@@ -78,6 +69,28 @@ class Augmenter:
             x = (x @ rotation.T) * rng.uniform(self.scale_min, self.scale_max)
             x += rng.normal(0, self.jitter_std, x.shape).astype(np.float32)
         return x.astype(np.float32), t.astype(np.float32)
+
+
+def stretch(landmarks, times, speed, gap_seconds=Augmenter.gap_seconds):
+    """Play a clip `speed` times faster (> 1) or slower (< 1), deterministically.
+
+    Linear interpolation along the frame axis to ceil((T - 1) / speed) + 1
+    frames; times are scaled by 1 / speed. Interpolated frames between two
+    source frames more than `gap_seconds` apart are dropped, so detection gaps
+    stay gaps. Used by temporal augmentation and the robustness evaluation.
+    """
+    x = np.asarray(landmarks, np.float32)
+    t = np.asarray(times, np.float32)
+    positions = np.linspace(0, len(x) - 1, int(np.ceil((len(x) - 1) / speed)) + 1)
+    lo = np.floor(positions).astype(int)
+    hi = np.ceil(positions).astype(int)
+    # Keep observed frames, but never invent poses inside detection gaps.
+    keep = (lo == hi) | ((t[hi] - t[lo]) <= gap_seconds)
+    lo, hi, positions = lo[keep], hi[keep], positions[keep]
+    weight = positions - lo
+    new_x = x[lo] * (1 - weight[:, None, None]) + x[hi] * weight[:, None, None]
+    new_t = t[lo] * (1 - weight) + t[hi] * weight
+    return new_x, t[0] + (new_t - t[0]) / speed
 
 
 def augment(landmarks, times, rng):

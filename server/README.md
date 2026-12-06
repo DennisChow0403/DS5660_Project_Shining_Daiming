@@ -3,7 +3,7 @@
 A FastAPI app ([app.py](app.py)) that serves the front end in [`web/`](../web) and scores fingerspelling attempts.
 
 **Pipeline.**
-1. The browser runs MediaPipe HandLandmarker (Tasks JS, loaded from a CDN) on the webcam.
+1. The browser runs MediaPipe HandLandmarker (Tasks JS) on the webcam. It is loaded from `web/vendor/` if `scripts/fetch_web_assets.py` has put local copies there, otherwise from the CDNs.
 2. The browser sends **hand landmarks only** to the server.
 3. The server scores them:
    - the preprocessing used in training: `preprocess.normalize_clip` and `featurize`;
@@ -16,6 +16,7 @@ From the repository root:
 
 ```bash
 pip install -r requirements.txt
+python scripts/fetch_web_assets.py        # optional, once: MediaPipe in web/vendor/ (26 MB), so the demo needs no internet
 python -m server.app                      # http://localhost:8000
 ```
 
@@ -23,7 +24,12 @@ python -m server.app                      # http://localhost:8000
 - Checkpoint: `runs/kaggle/conformer-30ep/run/best.pt` (model A)
 - Calibration: `runs/kaggle/conformer-30ep/scoring/calibration.json`, written by `python -m fingercoach.scoring.evaluate`; it also holds the temperature and letter thresholds
 - Samples: `data/processed/validation.npz`
-- Override with `--checkpoint`, `--calibration`, `--data`, `--host` and `--port`.
+- Override with `--checkpoint`, `--calibration`, `--data`, `--host` and `--port` (default 8000, or `$PORT`).
+
+**Other options.**
+- `--export-samples PATH` writes the 24 recorded samples to a small npz (landmarks only, about 0.1 MB) and exits; `--samples PATH` loads them instead of the validation split. The Hugging Face Space uses this, so it does not need the dataset.
+- `--preview-checkpoint PATH` turns on the live preview: while recording, the page sends the frames so far to `POST /api/preview` every 0.5 s and shows the greedy transcript of this model (meant for model B's causal streaming variant). Off by default.
+- `--record-dir DIR` saves every webcam attempt as `DIR/<time>-<target>-<id>.json`: the target, the landmarks of every frame and the result. This is the input of the webcam sanity check (`scripts/webcam_check.py`). Landmarks only, never video, and off by default.
 
 **Startup.**
 - Without a calibration file, letters are still scored, but the word score is `null`.
@@ -91,6 +97,11 @@ Response:
 - `hand_not_visible`: the hand was seen in under 50% of frames;
 - `too_short`: too few frames for the word.
 
+### `POST /api/preview`
+
+Live preview while recording, if the server was started with `--preview-checkpoint`; 404 otherwise.
+The request is `{"frames": [...]}` as for `/api/score`, with the frames so far. The response is `{"text": "hel", "hand_frames": 41}`: the preview model's greedy transcript.
+
 ### Recorded samples
 
 These are validation clips (FSboard signers, landmarks only) for demos without fingerspelling yourself.
@@ -101,9 +112,24 @@ These are validation clips (FSboard signers, landmarks only) for demos without f
 
 ### `GET /api/info`
 
-Returns the model name, parameter count, training epochs, `flag_below`, number of samples and the CTC stride.
+Returns the model name, parameter count, training epochs, `flag_below`, number of samples, the CTC stride and whether the live preview is on.
+
+## Deployment
+
+`scripts/deploy_space.py` assembles a Docker Space (`deploy/huggingface/`: Dockerfile, Space card, CPU-only requirements) with the code, `web/` and the model, and uploads it with `--push`:
+
+```bash
+python scripts/deploy_space.py --run runs/kaggle/conformer-30ep                       # build/space/ only
+cd build/space && python -m server.app --checkpoint model/best.pt \
+    --calibration model/calibration.json --samples model/samples.npz                   # try it locally
+python scripts/deploy_space.py --run runs/kaggle/conformer-30ep --space <user>/fingercoach --push
+```
+
+- **HTTPS.** Hugging Face serves the Space over HTTPS, which the camera needs. Share the app's own address, `https://<user>-fingercoach.hf.space`; the embedded page on huggingface.co may not get camera access.
+- **Samples.** Pass `--samples` to ship the recorded samples (see Licensing). Without them the "Recorded samples" tab is empty.
+- **Token.** Pushing needs a Hugging Face write token (`hf auth login`, or `HF_TOKEN`).
 
 ## Notes
 
-- **Licensing.** The samples come from OpenFS's re-extraction of FSboard, which is for non-commercial research only. Fine for a local demo; check before serving it publicly.
-- **Tests.** `tests/test_server.py` covers the endpoints with a small random model and no data files.
+- **Licensing.** The samples come from OpenFS's re-extraction of FSboard, which is for non-commercial research only. Fine for a local demo; decide as a team before serving them publicly (`deploy_space.py --samples`).
+- **Tests.** `tests/test_server.py` covers the endpoints, attempt recording, the samples file and `scripts/webcam_check.py` with a small random model and no data files.

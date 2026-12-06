@@ -129,7 +129,8 @@ def main():
     warmup = max(1, int(args.warmup * total_steps))
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer, lambda s: min(1.0, (s + 1) / warmup) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / total_steps))))
-    scaler = torch.amp.GradScaler(device.type, enabled=amp)
+    scaler = (torch.amp.GradScaler(device.type, enabled=amp) if hasattr(torch.amp, "GradScaler")
+              else torch.cuda.amp.GradScaler(enabled=amp))  # torch < 2.3, e.g. the last Intel-Mac build
 
     os.makedirs(args.out, exist_ok=True)
     config = dict(vars(args), augmentation_config=asdict(augment) if augment else asdict(augmentation.Augmenter("none")),

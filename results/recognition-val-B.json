@@ -1,0 +1,211 @@
+{
+  "split": "validation",
+  "clips": 12015,
+  "signers": 15,
+  "bootstrap_rounds": 2000,
+  "note": "CER is corpus-level (total edits / total characters); intervals resample signers",
+  "models": {
+    "B-lr2e-3": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.05556760835730793,
+        "cer_mean": 0.05654769624210392,
+        "exact": 0.5291718684977111,
+        "cer_ci95": [
+          0.04250293893346455,
+          0.0686650418791621
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.07943334937439846,
+        "cer_mean": 0.07861669794280146,
+        "exact": 0.45721583652618136,
+        "cer_ci95": [
+          0.061753126786481795,
+          0.09666247039357083
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.05556760835730793,
+          "cer_mean": 0.05654769624210392,
+          "exact": 0.5291718684977111
+        }
+      },
+      "checkpoint": "runs/kaggle/bigru-30ep/run/best.pt",
+      "model": "bigru",
+      "model_args": {},
+      "params": 3051900,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 169.9
+    },
+    "B": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.05206810357024949,
+        "cer_mean": 0.053048775437283834,
+        "exact": 0.5570536828963796,
+        "cer_ci95": [
+          0.03982906520987899,
+          0.0646761086091958
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.07116217516843118,
+        "cer_mean": 0.07086787994075065,
+        "exact": 0.5074499787143465,
+        "cer_ci95": [
+          0.053783592658551566,
+          0.08799379946060006
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.05206810357024949,
+          "cer_mean": 0.053048775437283834,
+          "exact": 0.5570536828963796
+        }
+      },
+      "checkpoint": "runs/kaggle/bigru-30ep-lr1e-3/run/best.pt",
+      "model": "bigru",
+      "model_args": {},
+      "params": 3051900,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 173.9
+    },
+    "B-stream-lr2e-3": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.08426637739942461,
+        "cer_mean": 0.0857384120466763,
+        "exact": 0.36138160632542654,
+        "cer_ci95": [
+          0.06916270243488917,
+          0.09874361513442102
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.10731472569778633,
+        "cer_mean": 0.10623324644020639,
+        "exact": 0.3128991060025543,
+        "cer_ci95": [
+          0.0877372653584444,
+          0.1256030857241602
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.08426637739942461,
+          "cer_mean": 0.0857384120466763,
+          "exact": 0.36138160632542654
+        }
+      },
+      "checkpoint": "runs/kaggle/bigru-stream-30ep/run/best.pt",
+      "model": "bigru",
+      "model_args": {
+        "bidirectional": false
+      },
+      "params": 2980220,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 136.8
+    },
+    "B-stream": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.07381974248927038,
+        "cer_mean": 0.07542540913555179,
+        "exact": 0.4214731585518102,
+        "cer_ci95": [
+          0.059864889787576855,
+          0.08740056119405733
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.09441169393647739,
+        "cer_mean": 0.09311368789483146,
+        "exact": 0.38143891017454234,
+        "cer_ci95": [
+          0.07481492505049332,
+          0.11322556613454293
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.07381974248927038,
+          "cer_mean": 0.07542540913555179,
+          "exact": 0.4214731585518102
+        }
+      },
+      "checkpoint": "runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt",
+      "model": "bigru",
+      "model_args": {
+        "bidirectional": false
+      },
+      "params": 2980220,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 142.2
+    }
+  },
+  "paired": {
+    "B-lr2e-3 - B": {
+      "cer_difference": 0.0034995047870584398,
+      "ci95": [
+        0.001959949355720496,
+        0.005043712849020738
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    },
+    "B-lr2e-3 - B-stream-lr2e-3": {
+      "cer_difference": -0.028698769042116677,
+      "ci95": [
+        -0.03228099830190928,
+        -0.02526825002233644
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "B-lr2e-3 - B-stream": {
+      "cer_difference": -0.01825213413196245,
+      "ci95": [
+        -0.020763240164008125,
+        -0.015776324871895103
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "B - B-stream-lr2e-3": {
+      "cer_difference": -0.03219827382917512,
+      "ci95": [
+        -0.03664447027526003,
+        -0.02814580362122728
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "B - B-stream": {
+      "cer_difference": -0.02175163891902089,
+      "ci95": [
+        -0.02514184492798208,
+        -0.018815021721713107
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "B-stream-lr2e-3 - B-stream": {
+      "cer_difference": 0.010446634910154226,
+      "ci95": [
+        0.008915369527332198,
+        0.011976726618420254
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    }
+  }
+}

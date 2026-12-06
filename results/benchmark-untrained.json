@@ -1,0 +1,95 @@
+{
+  "cpu": "Intel(R) Core(TM) i5-1030NG7 CPU @ 1.10GHz",
+  "threads": 2,
+  "repeats": 40,
+  "torch": "2.2.2",
+  "python": "3.11.13",
+  "models": {
+    "conv": {
+      "params": 932604,
+      "onnx_mb": 3.74,
+      "onnx_max_abs_diff": 1.430511474609375e-06,
+      "latency_ms": {
+        "torch": {
+          "3s": 9.7,
+          "6s": 11.5,
+          "12s": 15.8
+        },
+        "onnx": {
+          "3s": 3.4,
+          "6s": 5.9,
+          "12s": 10.9
+        },
+        "scorer_6_letters_6s": 22.7
+      },
+      "model": "conv",
+      "model_args": {},
+      "weights": "random"
+    },
+    "A conformer": {
+      "params": 3164028,
+      "onnx_mb": 12.72,
+      "onnx_max_abs_diff": 1.9073486328125e-06,
+      "latency_ms": {
+        "torch": {
+          "3s": 24.7,
+          "6s": 33.6,
+          "12s": 49.1
+        },
+        "onnx": {
+          "3s": 10.5,
+          "6s": 17.6,
+          "12s": 33.4
+        },
+        "scorer_6_letters_6s": 46.2
+      },
+      "model": "conformer",
+      "model_args": {},
+      "weights": "random"
+    },
+    "B bigru": {
+      "params": 3051900,
+      "onnx_mb": 12.22,
+      "onnx_max_abs_diff": 1.9073486328125e-06,
+      "latency_ms": {
+        "torch": {
+          "3s": 37.0,
+          "6s": 60.3,
+          "12s": 121.0
+        },
+        "onnx": {
+          "3s": 12.3,
+          "6s": 21.9,
+          "12s": 41.8
+        },
+        "scorer_6_letters_6s": 74.9
+      },
+      "model": "bigru",
+      "model_args": {},
+      "weights": "random"
+    },
+    "B streaming": {
+      "params": 2980220,
+      "onnx_mb": 11.94,
+      "onnx_max_abs_diff": 1.9073486328125e-06,
+      "latency_ms": {
+        "torch": {
+          "3s": 30.1,
+          "6s": 54.6,
+          "12s": 99.9
+        },
+        "onnx": {
+          "3s": 14.0,
+          "6s": 25.7,
+          "12s": 49.7
+        },
+        "scorer_6_letters_6s": 66.1
+      },
+      "model": "bigru",
+      "model_args": {
+        "bidirectional": false
+      },
+      "weights": "random"
+    }
+  }
+}

@@ -6,7 +6,7 @@ Pick a word, fingerspell it to your webcam, and get an overall score plus the le
 FingerCoach is a **practice aid** for ASL learners (students, hearing parents of deaf children, beginners).
 It is not a sign-language translator, and fingerspelling is only one small part of ASL.
 
-## Status (2026-11-11)
+## Status (2026-12-05)
 
 - [x] Inspected the FSboard dataset (v13): layout, metadata, two landmark shards
 - [x] Found that the **FSboard v13 landmark files are corrupted** (confirmed by a Kaggle discussion and by the OpenFS authors), see [Known issue](#known-issue-fsboard-v13-landmarks)
@@ -14,11 +14,17 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Preprocessing implemented and run on all splits: `data/processed/` holds 125,061 / 12,015 / 12,521 clips (train / val / test), 2.5 GB in total
 - [x] Training harness. Overfit check: 100 clips reach CER 0 on CPU.
 - [x] Conv baseline on a free Kaggle T4, full train, 8 epochs: **val CER 6.5%**, exact match 46.4% (3,000-clip val subset). About 50 s per epoch; the whole run used 0.25 GPU-hours (see [Results so far](#results-so-far)).
-- [x] Augmentation module with four modes (Shining); the ablation runs are still to do.
+- [x] Augmentation module with four modes (Shining). Ablation (conv, 20k clips, seed 0): temporal augmentation lowers CER by 1.0 point [0.7, 1.3] on the full validation split, spatial by nothing; see [Augmentation ablation](#augmentation-ablation).
 - [x] Scoring module: word score, per-letter feedback, forced alignment, calibration. On held-out validation signers with synthetic mistakes it reaches word-level AUROC 0.95 (decode-and-compare baseline 0.78) and letter localization F1 0.95 (baseline 0.78); see [Scoring results](#scoring-results).
 - [x] Local demo prototype ([server/](server/), [web/](web/)): webcam practice with MediaPipe in the browser, plus recorded validation samples. Run `python -m server.app` and open http://localhost:8000.
 - [x] Model A (Conformer-lite, 3.2M parameters), 30 epochs on a Kaggle T4 (42 min). On the full validation split: **CER 4.25%** [3.19, 5.35], against 6.10% for the conv baseline trained the same way. The paired difference, −1.86 points [−2.20, −1.55], favours model A in every signer bootstrap sample. See [Results so far](#results-so-far). The demo now uses model A.
-- [ ] Model B, augmentation ablation, webcam sanity check, online deployment
+- [x] Model B (BiGRU, 3.05M parameters) and its causal streaming variant (2.98M), with tests (Shining). Trained on Kaggle T4s (30 epochs, about 30 minutes each); lr 1e-3 chosen on validation. The final B adds temporal augmentation: full validation **CER 4.73%** [3.61, 5.90] (5.21% without), 0.48 points [0.35, 0.63] behind model A in a paired comparison (conv baseline: 6.10%). The streaming variant (CER 7.38%) drives a live preview in the demo (`--preview-checkpoint`). Error analysis per letter, double letters and signers. See [Results so far](#results-so-far).
+- [x] Experiment tooling, ready to run once checkpoints exist: robustness to signing speed and camera fps (`fingercoach.robustness`), HandLandmarker re-extraction (`scripts/handlandmarker_check.py`), ONNX export and latency (`scripts/benchmark.py`), webcam attempt recording and rescoring (`scripts/webcam_check.py`), test-split scoring with a frozen calibration. See the [runbook](#remaining-experiments-runbook).
+- [x] Hugging Face Space packaging (`scripts/deploy_space.py`, `deploy/huggingface/`); not published yet.
+- [x] Paired comparison of conv, A, B and B streaming on the full validation split; error analysis for all four; robustness to signing speed and camera fps; HandLandmarker vs training landmarks with both models. See [Results so far](#results-so-far).
+- [x] Final test-split evaluation, run once: CER 4.20% for model A, 4.57% for model B (final), 5.91% for the conv baseline; see [Test split](#test-split-final-models-run-once).
+- [x] The demo runs offline: `scripts/fetch_web_assets.py` puts MediaPipe in `web/vendor/`.
+- [ ] Webcam rehearsal before the presentation (5-minute talk and live local demo). Not planned: publishing the Space, ablation seeds 1–2, model A with temporal augmentation.
 
 ## How it works
 
@@ -134,7 +140,7 @@ The missing values are not stored anywhere in the files, so the data cannot be r
    - Its split is not official, so we would split by `participant_id` ourselves.
 3. **FSboard metadata and videos.**
    - **Word lists for the app:** names and letters-only phrases, excluding `sensitiveContent`.
-   - **Mismatch measurement:** run MediaPipe HandLandmarker (the model the web app uses) on a few hundred official test clips and compare with the Holistic landmarks. Also evaluate the model on these clips.
+   - **Mismatch measurement:** run MediaPipe HandLandmarker (the model the web app uses) on a few hundred official clips and compare with the Holistic landmarks. Also evaluate the model on these clips. We use validation clips, so that the test split stays untouched until the final report.
 
 ## Approach
 
@@ -195,8 +201,8 @@ After any downsampling, keep at least about 2 frames per character.
 
 | | Architecture |
 |---|---|
-| **A** | Conv1D + Transformer encoder (Conformer-lite, 4–6 blocks, d = 192) |
-| **B** | Conv1D front end + 3-layer BiGRU, plus a unidirectional variant for live preview |
+| **A** | Conv1D + Transformer encoder (Conformer-lite, 4 blocks, d = 192) |
+| **B** | Conv1D front end + 3-layer BiGRU, plus a unidirectional streaming variant for live preview |
 
 **Model A** (`--model conformer`, [fingercoach/models/conformer.py](fingercoach/models/conformer.py), 3.16M parameters):
 
@@ -221,6 +227,26 @@ After any downsampling, keep at least about 2 frames per character.
   - rotary scores that depend only on the distance between frames;
   - learning a tiny CTC task;
   - 100 training clips overfit to CER 0.
+
+**Model B** (`--model bigru`, [fingercoach/models/bigru.py](fingercoach/models/bigru.py), 3.05M parameters):
+
+```
+84 features ─► linear 192 ─► conv block ─► keep every 2nd frame ─► conv block
+           ─► 3-layer BiGRU (240 per direction) ─► LayerNorm ─► linear 60 ─► log-softmax
+```
+
+- **Same front end as model A.** A and B differ only in the sequence encoder: attention and convolution in A, recurrence in B. Features, vocabulary, stride, size (about 3M parameters) and training recipe are the same, so the paired comparison isolates the encoder.
+- **Packed sequences.** Clips are packed before the GRU, so the backward direction never runs over padding. As in model A, a padded batch gives exactly the outputs of each clip alone.
+- **Streaming variant** (`--model bigru --model-args '{"bidirectional": false}'`, 2.98M parameters, GRU size 400):
+  - the front-end convolutions are causal (left context only) and the GRU runs forward only, so output step s depends only on frames up to 2s;
+  - `GRUCTC.stream(features, state)` consumes a clip in chunks and returns the new output steps. Concatenated, they equal the offline pass, for chunks of any size.
+  - Caveat: stage-1 normalization uses clip-level medians, so a live caller normalizes the frames seen so far.
+- **Checks** ([tests/test_bigru.py](tests/test_bigru.py)):
+  - padding invariance and `ceil(T/2)` output lengths, for both variants;
+  - the bidirectional model uses later frames, the streaming variant does not;
+  - streaming in chunks equals the offline pass;
+  - learning a tiny CTC task, and checkpoint reload;
+  - overfit check on 100 real clips (CPU, `--overfit 100 --epochs 60`): the bidirectional model reaches CER 0 (100% exact) by epoch 40; the streaming variant reaches CER 0.7% (89% exact) at epoch 60, slower without future context. These clips came from the validation split, since only validation and test were built on that laptop; the check tests the pipeline, not generalization.
 
 ### Scoring (practice mode)
 
@@ -263,7 +289,7 @@ result = scorer(clip.landmarks, clip.times, "marion")   # clip = preprocess.norm
 | Scoring, word level | AUROC, AUPRC, EER on synthetic negatives (substitution, deletion, insertion, swap; separate subset for confusable letters) |
 | Scoring, letter level | detection P/R/F1, localization accuracy, diagnosis accuracy |
 | Calibration | ECE, Brier score |
-| Robustness | CER and AUROC versus signing speed (0.5–1.5×), frame rate (15 vs 30), a few hundred test clips re-extracted with HandLandmarker, a small self-recorded webcam sanity check |
+| Robustness | CER and AUROC versus signing speed (0.5–1.5×), frame rate (15, 24 vs 30), a few hundred validation clips re-extracted with HandLandmarker, a small self-recorded webcam sanity check |
 | Efficiency | parameter count, CPU latency, ONNX size, browser FPS |
 
 Reference points on the FSboard test set. Letter accuracy ≈ 1 − CER.
@@ -281,7 +307,7 @@ We will report signer-level bootstrap 95% confidence intervals and a paired A-vs
 
 ### Results so far
 
-Validation results use a random subset of 3,000 validation clips (seed 0). Validation and test signers are disjoint from train, and no val/test phrase occurs in train. The test split has not been used yet.
+Validation results use a random subset of 3,000 validation clips (seed 0). Validation and test signers are disjoint from train, and no val/test phrase occurs in train. All choices were made on validation; the test split was used once, for the final models ([Test split](#test-split-final-models-run-once)).
 
 | Model | Params | Training | Val CER | Val exact | Letters-only CER | Time / epoch |
 |---|---|---|---|---|---|---|
@@ -289,10 +315,20 @@ Validation results use a random subset of 3,000 validation clips (seed 0). Valid
 | same, rerun | 0.93M | full train, 8 epochs, BlueHive A100 40GB | 6.5% | 46.7% | 7.1% | 13 s (first epoch 18 s) |
 | Conv baseline | 0.93M | full train, 30 epochs, Kaggle T4 | 5.95% | 49.7% | 6.4% | 40 s |
 | **Model A** (`conformer`, defaults) | 3.16M | full train, 30 epochs, Kaggle T4 | **4.18%** | **63.3%** | **5.4%** | 83 s (1.4 GB GPU memory) |
+| Model B (`bigru`, defaults), lr 2e-3 | 3.05M | full train, 30 epochs, Kaggle T4 | 5.58% | 52.8% | 7.0% | 58 s (0.72 GB) |
+| Model B, lr 1e-3 | 3.05M | full train, 30 epochs, Kaggle T4 | 5.16% | 55.6% | 6.1% | 58 s (0.72 GB) |
+| **Model B**, lr 1e-3, temporal augmentation (final B) | 3.05M | full train, 30 epochs, Kaggle T4 | **4.70%** | **58.9%** | **5.7%** | 75 s |
+| Model B streaming (`bidirectional: false`), lr 2e-3 | 2.98M | full train, 30 epochs, Kaggle T4 | 8.43% | 35.9% | 9.6% | 44 s (0.67 GB) |
+| **Model B streaming**, lr 1e-3 (chosen) | 2.98M | full train, 30 epochs, Kaggle T4 | **7.34%** | **41.9%** | **8.8%** | 51 s |
 
 The T4 and A100 runs agree to within GPU nondeterminism. Each used about 0.56 GB of GPU memory.
-All runs use the same recipe (AdamW, lr 2e-3, cosine, no augmentation).
-Both 30-epoch runs overfit in loss: validation loss bottoms out around epoch 14–20 and then rises while CER keeps improving slowly. Augmentation should help here.
+All runs use the same recipe (AdamW, lr 2e-3, cosine, no augmentation), except the model B runs with lr 1e-3, and the final B, which adds temporal augmentation.
+
+**Learning rate for model B.** With A's recipe (lr 2e-3), both GRU models stall between epochs 4 and 12: the training loss stays flat or rises (0.237 → 0.245 for B, 0.326 → 0.359 for the streaming variant), and validation CER gets worse before cosine decay brings the rate down.
+At lr 1e-3 the training loss falls steadily (0.248 at epoch 3, 0.108 at epoch 12; streaming 0.333 and 0.168) and the final CER is lower, by 0.35 points for B and 1.04 points for the streaming variant on the full validation split.
+The learning rate was chosen on validation; all four runs are reported.
+Both 30-epoch runs overfit in loss: validation loss bottoms out around epoch 14–20 and then rises while CER keeps improving slowly.
+Temporal augmentation, the winner of the [ablation](#augmentation-ablation), reduces this. For B at lr 1e-3 it moves the validation-loss minimum from epoch 6 to epoch 14, and the final validation loss falls from 0.334 to 0.244.
 
 **Full validation split.** Command: `python -m fingercoach.evaluate`.
 - 12,015 clips from 15 signers.
@@ -304,16 +340,73 @@ Both 30-epoch runs overfit in loss: validation loss bottoms out around epoch 14�
 | Conv baseline, 8 epochs | 6.52% [5.20, 7.81] | 46.5% | 8.10% [6.29, 9.83] |
 | Conv baseline, 30 epochs | 6.10% [4.89, 7.30] | 48.9% | 7.56% [5.87, 9.24] |
 | **Model A, 30 epochs** | **4.25% [3.19, 5.35]** | **62.3%** | **6.30% [4.69, 7.92]** |
+| Model B, lr 2e-3 | 5.56% [4.25, 6.87] | 52.9% | 7.94% [6.18, 9.67] |
+| Model B, lr 1e-3 | 5.21% [3.98, 6.47] | 55.7% | 7.12% [5.38, 8.80] |
+| **Model B, lr 1e-3, temporal augmentation (final)** | **4.73% [3.61, 5.90]** | **58.7%** | **6.71% [5.19, 8.20]** |
+| Model B streaming, lr 2e-3 | 8.43% [6.92, 9.87] | 36.1% | 10.73% [8.77, 12.56] |
+| **Model B streaming, lr 1e-3 (chosen)** | **7.38% [5.99, 8.74]** | **42.1%** | **9.44% [7.48, 11.32]** |
 
 | Paired comparison | CER difference [95% CI] | Bootstrap samples where the second model is better |
 |---|---|---|
 | conv 8 epochs vs conv 30 epochs | −0.42 points [−0.59, −0.22] | 100% |
 | conv 30 epochs vs model A | −1.86 points [−2.20, −1.55] | 100% |
+| model B lr 2e-3 vs lr 1e-3 | −0.35 points [−0.50, −0.20] | 100% |
+| model B streaming vs model B (both lr 2e-3) | −2.87 points [−3.23, −2.53] | 100% |
+| model B streaming lr 2e-3 vs lr 1e-3 | −1.04 points [−1.20, −0.89] | 100% |
+| model B streaming vs model B (both lr 1e-3) | −2.18 points [−2.51, −1.88] | 100% |
+| conv 30 epochs vs model B (lr 1e-3) | −0.90 points [−1.20, −0.61] | 100% |
+| model B (lr 1e-3) vs model A | −0.96 points [−1.16, −0.74] | 100% |
+| model B vs model B with temporal augmentation | −0.48 points [−0.61, −0.34] | 100% |
+| model B with temporal augmentation vs model A | −0.48 points [−0.63, −0.35] | 100% |
+
+Results:
+- [results/recognition-val.json](results/recognition-val.json): conv, A, B and B streaming (both lr 1e-3), paired on the same clips.
+- [results/recognition-val-B.json](results/recognition-val-B.json): model B and its streaming variant at both learning rates.
+- [results/recognition-val-B-temporal.json](results/recognition-val-B-temporal.json): A, B and B with temporal augmentation.
+
+Model B (5.21%) lies between the conv baseline (6.10%) and model A (4.25%), and both gaps hold in every signer resample. At the same size and with the same front end, attention and convolution beat recurrence by about one CER point.
+Future context matters most: the streaming variant, which sees no later frames, is 2.2 points worse than its bidirectional twin at lr 1e-3 (2.9 at lr 2e-3).
+With temporal augmentation, B reaches 4.73% and halves its gap to model A, which was trained without augmentation.
 
 **What the numbers say.**
 - **Letters-only phrases are harder.** Names and places have a higher CER than the full split, which includes digits and URLs. These are the phrases the app is used for.
-- **Comparison with published results.** OpenFS reports 93.7% letter accuracy (6.3% CER) on the FSboard test set with 8.8M parameters. Model A's 4.25% is on validation, so it is not directly comparable; the test split is still untouched.
+- **Comparison with published results.** OpenFS reports 93.7% letter accuracy (6.3% CER) on the FSboard test set with 8.8M parameters. On our test split, model A reaches 4.20% and model B 4.57% with about 3M parameters ([Test split](#test-split-final-models-run-once)). Preprocessing and clip filtering differ, so this is indicative rather than a controlled comparison.
 - **CPU latency** (2 threads, laptop, one clip of 3–12 s): conv 59–67 ms, model A 72–90 ms.
+
+#### Test split (final models, run once)
+
+**Setup.**
+- Run once, on 2026-12-05, after every choice had been made on validation: models, learning rates, augmentation, temperatures, calibrators and letter thresholds.
+- Recognition: 12,521 clips from the 15 test signers, signer bootstrap as above.
+- Scoring: all 2,610 letters-only test clips, each model with its frozen validation calibration.
+- Commands: runbook step 9. Results: [results/recognition-test.json](results/recognition-test.json), [results/scoring-test-A.json](results/scoring-test-A.json), [results/scoring-test-B.json](results/scoring-test-B.json).
+
+| Model | Test CER [95% CI] | Exact match | Letters-only CER [95% CI] | Validation CER |
+|---|---|---|---|---|
+| Conv baseline, 30 epochs | 5.91% [3.92, 8.35] | 54.2% | 7.72% [4.84, 11.07] | 6.10% |
+| **Model A** | **4.20% [2.59, 6.20]** | **65.1%** | **6.74% [4.13, 9.73]** | 4.25% |
+| Model B, lr 1e-3, no augmentation | 5.14% [3.09, 7.75] | 60.2% | 7.27% [4.27, 10.91] | 5.21% |
+| **Model B, final (temporal augmentation)** | **4.57% [2.75, 6.87]** | **63.2%** | **6.91% [3.99, 10.43]** | 4.73% |
+| Model B streaming, lr 1e-3 | 7.47% [5.02, 10.56] | 47.0% | 9.90% [6.25, 14.11] | 7.38% |
+
+| Paired comparison on test | CER difference [95% CI] | Bootstrap samples where the second model is better |
+|---|---|---|
+| conv vs model A | −1.71 points [−2.28, −1.21] | 100% |
+| conv vs model B (final) | −1.33 points [−1.75, −0.96] | 100% |
+| model B without vs with temporal augmentation | −0.57 points [−0.90, −0.30] | 100% |
+| model B (final) vs model A | −0.38 points [−0.70, −0.13] | 100% |
+| model B streaming vs model B (final) | −2.89 points [−3.74, −2.18] | 100% |
+
+| Scoring on test | Word AUROC, all | Word AUROC, extra letter | Letter F1 | Correct attempts with a red letter | ECE | Mean score, correct / wrong | Baseline: word AUROC / letter F1 / red on correct |
+|---|---|---|---|---|---|---|---|
+| Model A (demo) | 0.944 | 0.844 | 0.909 | 5.7% | 0.070 | 81 / 22 | 0.795 / 0.824 / 23.2% |
+| Model B (final) | 0.948 | 0.851 | 0.924 | 6.4% | 0.069 | 82 / 21 | 0.793 / 0.806 / 24.3% |
+
+- **Validation predicted test well.** Every model's test CER is within 0.2 points of its validation CER, and every paired difference keeps its sign and excludes zero.
+- **The temporal-augmentation gain holds on test:** 0.57 points, against 0.48 on validation.
+- **Model A stays ahead of the final B, by 0.38 points.** B was trained with temporal augmentation and A without, so the architecture comparison favours B here; even so, A wins.
+- **Scoring generalizes, slightly worse than on validation.** Word AUROC is 0.944–0.948 (0.958–0.960 on the validation evaluation signers), and 5.7–6.4% of correct attempts get a red letter (4.4–5.0%). The thresholds were tuned on validation, so a small drop is expected. The likelihood tests stay far ahead of decode-and-compare, which flags about 24% of correct attempts.
+- **Intervals are wider than on validation**, because CER varies more across the 15 test signers.
 
 #### Scoring results
 
@@ -384,12 +477,153 @@ Letter level: localizing the mistake.
 | conv, 30 epochs | 1.6 | 0.952 | 0.820 | 0.943 | 4.4% | 0.074 | same |
 | model A | 1 | **0.961** | **0.878** | 0.927 | 5.8% | 0.089 | 0.819 / 0.846 / 23.0% |
 | **model A (demo)** | 2.0 | 0.958 | 0.862 | 0.924 | 4.4% | 0.081 | same |
+| model B streaming, lr 2e-3 | 1.2 | 0.914 | 0.714 | 0.908 | 8.7% | 0.053 | 0.740 / 0.707 / 44.3% |
+| model B streaming, lr 1e-3 | 1.8 | 0.923 | 0.756 | 0.902 | 9.2% | 0.050 | 0.753 / 0.738 / 38.0% |
+| model B, lr 2e-3 | 1.2 | 0.946 | 0.814 | 0.932 | 6.8% | 0.069 | 0.775 / 0.787 / 30.5% |
+| model B, lr 1e-3 | 1.8 | 0.955 | 0.848 | 0.937 | 6.0% | 0.075 | 0.788 / 0.805 / 27.9% |
+| **model B, final (temporal augmentation)** | 1.5 | **0.960** | 0.865 | **0.943** | 5.0% | 0.077 | 0.798 / 0.822 / 25.6% |
 
 - **Better recognition mostly helps word-level detection.** Detecting an extra letter improves the most, from 0.80 to 0.88. Letter localization stays at F1 0.92–0.95; these differences of about 0.02 have no confidence interval yet.
 - **Temperature scaling.**
   - It cuts the likelihood loss on the true labels by about 40%: 0.557 → 0.346 per character for model A. For model A, correct attempts with a red letter drop from 5.8% to 4.4%, and ECE improves slightly.
   - Ranking metrics hardly change. The letter threshold is re-tuned on the same signers, and per-letter AUROC stays at 0.994.
 - **The baseline improves with the recognizer but stays clearly behind.** Its letter F1 rises from 0.78 to 0.85, and its rate of red letters on correct attempts falls from 31% to 23%.
+- **Model B scores about as well as model A** (word AUROC 0.955 vs 0.958, letter F1 0.937 vs 0.924) despite a CER about one point higher, but flags more correct attempts (6.0% vs 4.4%).
+- **The weaker the recognizer, the larger the scorer's lead.** With the streaming variant (CER 8.4%), decode-and-compare puts a red letter on 44% of correct attempts; the likelihood tests on 8.7%.
+
+#### Error analysis
+
+Command: `python -m fingercoach.error_analysis --letters-only` on the full-validation transcripts (2,349 phrases of letters and spaces, 30,609 letters).
+Results:
+- Reports: `results/errors-val-<model>.json` for [A](results/errors-val-A.json), [B](results/errors-val-B.json), [conv](results/errors-val-conv.json) and [B streaming](results/errors-val-B-stream.json).
+- Confusion matrices: [A](results/confusion-val-A.png), [B](results/confusion-val-B.png), [conv](results/confusion-val-conv.png), [B streaming](results/confusion-val-B-stream.png).
+
+| | Model A | Model B (lr 1e-3) | Conv, 30 epochs | Model B streaming (lr 1e-3) |
+|---|---|---|---|---|
+| Letter macro-F1 | **0.964** | 0.956 | 0.959 | 0.947 |
+| Letters substituted / missed / inserted | 493 / 606 / 341 | 594 / 711 / 402 | 531 / 819 / 359 | 710 / 1,099 / 360 |
+| Missed: letter that repeats its neighbor ("ll", 2,042 letters) | 5.6% | 6.9% | 6.7% | 8.9% |
+| Missed: other letters | 1.7% | 2.0% | 2.4% | 3.2% |
+| Most frequent substitutions | R→U 36, E→O 22, I→Y 18, S→A 15 | R→U 51, E→O 26, I→Y 24, U→R 18 | R→U 42, E→O 40, I→Y 26, E→A 15 | R→U 48, E→O 31, I→Y 23, O→E 22 |
+| Share of letter substitutions between known look-alikes | 22% | 23% | 23% | 20% |
+| Lowest letter F1 | U 0.90, Q 0.91, Y 0.93, P 0.95 | U 0.89, Q 0.89, Y 0.92, X 0.93 | U 0.90, Q 0.92, Y 0.93, X 0.94 | U 0.87, Q 0.87, Y 0.91, P 0.92 |
+| CER by signer (15 signers): min / median / max | 2.0% / 6.2% / 12.6% | 1.7% / 7.4% / 13.5% | 1.7% / 6.9% / 14.5% | 3.0% / 10.5% / 16.3% |
+
+- **The three bidirectional models fail on the same letters.** R→U, E→O and I→Y lead every list, and U, Q and Y have the lowest F1 for all of them. Model A makes fewer errors of every kind; it does not fix a different set of letters.
+- **Model B inserts and substitutes more than the conv baseline but misses fewer letters** (711 vs 819). The two make about as many letter errors in total (1,707 vs 1,709), and B's macro-F1 is slightly below conv's although its CER is lower.
+- **Missing letters, not wrong ones, are the largest error.** Future context mostly fixes deletions: the streaming variant misses 1,099 letters, the bidirectional model 711.
+- **Double letters are a CTC weak spot.** A letter that repeats its neighbor is missed 3.5× as often as other letters, because CTC needs a blank between the two copies: the signer must visibly reset the handshape.
+- **Look-alike handshapes account for only about a quarter of substitutions**, led by R→U (crossed vs parallel fingers). E→O and I→Y are next; Q, X and U have the lowest F1.
+- **Signers differ more than models.** CER varies eightfold across the 15 held-out signers, which is why every interval above resamples signers.
+
+#### Augmentation ablation
+
+**Setup.**
+- Conv baseline, trained on a fixed random subset of 20,000 training clips for 30 epochs, seed 0, on Kaggle T4s. Each run takes about 4–5 minutes.
+- Four modes: `none`, `spatial`, `temporal`, `combined`. Strengths are in [docs/augmentation.md](docs/augmentation.md): spatial is ±5° rotation, 0.95–1.05 scale and coordinate noise; temporal is 0.8–1.2× speed and up to 5% dropped frames.
+- Commands: `scripts/kaggle_remaining.sh ablation`, then `scripts/summarize_runs.py` and `python -m fingercoach.evaluate` on the full validation split.
+- Results: [results/augmentation-ablation.json](results/augmentation-ablation.json) (training) and [results/augmentation-val.json](results/augmentation-val.json) (full validation).
+
+| Augmentation | Val CER [95% CI] | Exact | Letters-only CER | vs `none`, paired [95% CI] | Min val loss (epoch) | Final val / train loss |
+|---|---|---|---|---|---|---|
+| none | 9.16% [7.43, 10.81] | 33.5% | 10.88% | – | 0.390 (6) | 0.53 / 0.057 |
+| spatial | 9.16% [7.46, 10.77] | 34.0% | 10.82% | 0.00 points [−0.12, +0.10] | 0.386 (6) | 0.52 / 0.061 |
+| temporal | 8.17% [6.70, 9.61] | 37.6% | 9.75% | **−0.98 points [−1.31, −0.69]** | 0.357 (12) | 0.41 / 0.114 |
+| **combined** | **8.13% [6.64, 9.57]** | **38.5%** | **9.57%** | **−1.03 points [−1.36, −0.70]** | 0.358 (11) | 0.41 / 0.117 |
+
+- **Temporal augmentation is what helps.** It lowers CER by about 1 point (11% relative), in every signer resample. Spatial augmentation changes nothing, alone or on top of temporal: combined vs temporal is −0.04 points [−0.21, +0.14].
+- **It works as a regularizer.** Without it, validation loss bottoms out at epoch 6 and then rises while training loss keeps falling. With it, the minimum moves to epoch 11–12 and the final validation loss is 0.41 instead of 0.53.
+- **Spatial augmentation is probably redundant with preprocessing.** Coordinates are already wrist-centered and divided by palm size, which removes most of what small rotations and scalings vary. Its strengths are untuned, so this is a result for these settings only.
+- **Caveats.** One training seed per mode, so the intervals cover signer variation but not run-to-run variation. Seeds 1 and 2 (`kaggle_remaining.sh seeds`) would measure that. The conv baseline on a 20k subset is a proxy: models A and B were trained without augmentation, and retraining them with temporal augmentation is the obvious next step.
+
+#### Robustness: signing speed and camera frame rate
+
+**Setup.**
+- Command: `python -m fingercoach.robustness`. Results: [results/robustness-val.json](results/robustness-val.json).
+- Clips: 1,149 letters-only clips from the 8 scoring evaluation signers, so each model's frozen calibration stays out of sample. Same synthetic mistakes as in [Scoring results](#scoring-results).
+- Speed: the landmark sequence is time-stretched (0.5× = signing twice as slowly).
+- Frame rate: the clip is resampled to 15 or 24 fps, as a slower camera would deliver it, then back to 30 fps as the server does.
+- Neither model was trained with augmentation.
+
+CER [95% CI] (signer bootstrap); in parentheses, word AUROC and the share of correct attempts with a red letter.
+
+| Condition | Model A | Model B (lr 1e-3) |
+|---|---|---|
+| original (30 fps, 7 frames per letter) | 5.42% [3.8, 7.7] (0.958, 4.4%) | 6.45% [4.5, 9.1] (0.955, 6.0%) |
+| speed 0.5× (14 frames per letter) | 7.93% [6.2, 10.3] (0.933, 9.1%) | 8.97% [6.5, 12.2] (0.941, 9.7%) |
+| speed 0.75× | 5.88% [4.4, 7.9] (0.954, 5.9%) | 6.45% [4.7, 8.8] (0.953, 7.4%) |
+| speed 1.25× | 7.07% [4.9, 10.3] (0.942, 5.1%) | 8.43% [5.7, 12.3] (0.935, 8.4%) |
+| speed 1.5× (4.7 frames per letter) | 8.80% [6.1, 12.8] (0.915, 7.0%) | 11.51% [7.9, 16.5] (0.908, 11.1%) |
+| camera 24 fps | 6.39% [4.3, 9.2] (0.955, 5.0%) | 7.17% [5.0, 10.0] (0.950, 6.4%) |
+| camera 15 fps | 7.32% [4.9, 10.4] (0.946, 6.1%) | 8.71% [6.2, 12.2] (0.942, 6.5%) |
+
+- **Slower signing is tolerated, faster signing is not.** Down to 0.75× CER barely moves. At 1.5× it rises by about 60% for A and 80% for B: with under 5 frames per letter, short letters fall between the stride-2 output steps.
+- **Learners sign slowly, which is the easier direction.** But 0.5× still costs 2.5 points, so the speed range in training (FSboard signers are fluent) matters.
+- **A 15 fps camera costs 1.9 (A) to 2.3 (B) points.** The app should ask for 30 fps; 24 fps is nearly free.
+- **Scoring degrades more gently than recognition.** Word AUROC stays at 0.91 or above in every condition, against 0.71–0.82 for decode-and-compare.
+
+**Does augmentation help here?** Same conditions, run on the ablation checkpoints (conv, 20k training clips, seed 0; see [Augmentation ablation](#augmentation-ablation)).
+- Clips: all 2,349 letters-only validation clips from 15 signers, recognition only, since these runs have no calibration. CER is therefore not comparable with the A/B table above.
+- Results: [results/robustness-augmentation-val.json](results/robustness-augmentation-val.json).
+
+| Condition | none | temporal | combined |
+|---|---|---|---|
+| original | 10.88% | 9.75% | 9.57% |
+| speed 0.5× | 16.76% | 14.85% | 13.84% |
+| speed 0.75× | 11.68% | 10.43% | 10.05% |
+| speed 1.25× | 13.19% | 11.47% | 11.28% |
+| speed 1.5× | 16.42% | 13.93% | 13.42% |
+| camera 24 fps | 11.97% | 10.66% | 10.42% |
+| camera 15 fps | 13.93% | 12.27% | 11.72% |
+
+- **Augmentation helps more as conditions get harder.** The gap between `none` and `combined` grows from 1.3 points on original clips to 2.9–3.0 points at 0.5× and 1.5×. Training only saw 0.8–1.2×, yet the benefit extends beyond that range.
+- **The relative loss shrinks too.** At 1.5× CER rises by 51% without augmentation, and by 40% with combined augmentation.
+- These are point estimates; each model's signer interval is about ±2 points, and the robustness script does not pair models. Whether the gain carries over to models A and B needs them retrained with temporal augmentation.
+
+#### Train/deploy mismatch: HandLandmarker vs training landmarks
+
+**Setup.**
+- 300 validation clips of letters-only phrases, 20 from each of the 15 signers. Validation, not test, so the test split stays untouched.
+- Each video is tracked as the web app tracks a webcam: MediaPipe HandLandmarker (Tasks API, the same float16 model, one hand), frames downscaled to 1280 px on the long side (a 720p webcam), then the server's own code (`frames_to_hands`, `normalize_clip`).
+- Command: `python scripts/handlandmarker_check.py extract --clips 300` (about 85 minutes on a laptop CPU), then `compare`. Videos are deleted after tracking. Results: [results/handlandmarker-val.json](results/handlandmarker-val.json).
+- **Pitfall.** Many Pixel videos are stored landscape with a rotation tag. OpenCV must apply it (`CAP_PROP_ORIENTATION_AUTO`); otherwise the hand is tracked sideways and the shape error is 1.6 palm lengths instead of 0.04.
+
+| Comparison on the same videos | Result |
+|---|---|
+| Hand-shape error (landmarks 1–20 relative to the wrist, palm units, frames both trackers detected) | median 0.044, p90 0.12, p95 0.17; 8 of 300 clips above 0.2 |
+| Frames with a hand, HandLandmarker / Holistic | median 1.03 (p5 0.99) |
+| Mirroring decision (left-hand geometry) | same for 100% of clips |
+
+- On the same videos, the web app's tracker gives almost the training landmarks: the typical error is 4% of a palm length.
+
+**Effect on recognition and scoring.** Same videos, each model run on both landmark versions. Clips: the 160 from the 8 scoring evaluation signers, so the calibrations stay out of sample.
+
+| Model | Landmarks | CER [95% CI] | Exact | Word AUROC | Letter F1 | Mean score, correct attempts | Correct attempts with a red letter |
+|---|---|---|---|---|---|---|---|
+| A | training (Holistic) | 7.19% [4.8, 9.6] | 50.6% | 0.925 | 0.894 | 78.2 | 8.7% |
+| A | web app (HandLandmarker) | 7.19% [4.9, 9.4] | 49.4% | 0.933 | 0.900 | 79.1 | 8.7% |
+| B (lr 1e-3) | training (Holistic) | 8.21% [5.1, 11.3] | 46.9% | 0.935 | 0.923 | 80.5 | 8.1% |
+| B (lr 1e-3) | web app (HandLandmarker) | 7.45% [4.7, 9.9] | 48.8% | 0.938 | 0.929 | 81.4 | 8.7% |
+
+- **Switching trackers costs nothing measurable.** CER, word AUROC and letter F1 move by less than the interval width, and not consistently in one direction.
+- The webcam check covers what this does not: lighting, distance and camera angle of a real webcam.
+
+#### Efficiency
+
+Default architectures with random weights (latency does not depend on the weights) on a 2020 laptop CPU (Intel i5-1030NG7), 2 threads, median of 40 runs.
+Command: `python scripts/benchmark.py --untrained`; results in [results/benchmark-untrained.json](results/benchmark-untrained.json).
+
+| Model | Params | ONNX size | PyTorch, 3 / 6 / 12 s clip | ONNX Runtime, 3 / 6 / 12 s | Full scorer, 6 letters, 6 s clip |
+|---|---|---|---|---|---|
+| Conv baseline | 0.93M | 3.7 MB | 10 / 12 / 16 ms | 3 / 6 / 11 ms | 23 ms |
+| Model A | 3.16M | 12.7 MB | 25 / 34 / 49 ms | 11 / 18 / 33 ms | 46 ms |
+| Model B | 3.05M | 12.2 MB | 37 / 60 / 121 ms | 12 / 22 / 42 ms | 75 ms |
+| Model B, streaming | 2.98M | 11.9 MB | 30 / 55 / 100 ms | 14 / 26 / 50 ms | 66 ms |
+
+- The ONNX graphs match PyTorch to within 2e-6 for clips of 1 to 361 frames.
+- ONNX Runtime is 2–3× faster than PyTorch. The GRU is the slowest on long clips because recurrence is sequential.
+- Every model scores a clip in well under 0.2 s on this slow laptop.
+- The earlier CPU latency above (conv 59–67 ms, model A 72–90 ms) was measured on another laptop with another setup, so the two sets of numbers are not directly comparable.
 
 ## Repository layout
 
@@ -397,25 +631,34 @@ Letter level: localizing the mistake.
 scripts/inspect_fsboard.py   # FSboard shard inspector + integrity check (no TensorFlow needed)   [done]
 scripts/check_openfs.py      # sanity checks for the OpenFS FSboard npz files                   [done]
 scripts/kaggle_run.py        # run fingercoach.train on a free Kaggle T4                        [done]
+scripts/kaggle_remaining.sh  # queue of the remaining Kaggle runs: model B, augmentation ablation [done]
+scripts/handlandmarker_check.py  # web-app tracker (HandLandmarker) vs training landmarks: extract, compare  [done]
+scripts/benchmark.py         # parameters, ONNX size, CPU latency of recognizers and scorer       [done]
+scripts/webcam_check.py      # rescore webcam attempts recorded with server --record-dir          [done]
+scripts/summarize_runs.py    # table of training runs by augmentation mode, paired with "none" by seed  [done]
+scripts/deploy_space.py      # assemble and push the Hugging Face Space (deploy/huggingface/)     [done]
 fingercoach/
   data/preprocess.py         #   stage 1 normalize_clip + stage 2 featurize (training and server)   [done]
   data/fsboard.py            #   FSboard metadata, OpenFS reader, processed-split I/O, vocab       [done]
   data/build.py              #   python -m fingercoach.data.build -> data/processed/                [done]
-  data/augment.py            #   augment(landmarks, times, rng), owner Shining                    (four configurable modes)
+  data/augment.py            #   four augmentation modes; stretch() for speed changes, owner Shining   [done]
   data/dataset.py            #   CTCDataset, length-bucketed batches, padding                      [done]
   models/base.py, conv.py    #   CTCModel interface + conv-only baseline ("conv")                  [done]
   models/conformer.py        #   model A "conformer" (Conformer-lite, rotary positions)          [done]
-  models/                    #   model B "bigru"                                                  (planned)
+  models/bigru.py            #   model B "bigru" (BiGRU) and its streaming variant                [done]
   ctc.py, metrics.py         #   greedy decoding; CER (corpus and per clip), exact match          [done]
   evaluate.py                #   python -m fingercoach.evaluate: full split, signer bootstrap CIs, paired comparison  [done]
+  robustness.py              #   python -m fingercoach.robustness: CER and scoring vs signing speed and camera fps  [done]
+  error_analysis.py, plots.py #  per-letter P/R/F1, confusion matrix figure, look-alikes, double letters, signers  [done]
+  export.py                  #   ONNX export, checked against ONNX Runtime                         [done]
   train.py                   #   python -m fingercoach.train                                       [done]
   scoring/core.py            #   letter tests, word features, score(), Scorer, quality gate        [done]
   scoring/align.py           #   Viterbi forced alignment, letter replay windows                   [done]
   scoring/calibration.py     #   logistic calibrator; AUROC, AUPRC, EER, ECE, Brier                [done]
   scoring/negatives.py       #   synthetic wrong attempts with ground-truth error positions        [done]
-  scoring/evaluate.py        #   python -m fingercoach.scoring.evaluate (validation only)          [done]
+  scoring/evaluate.py        #   python -m fingercoach.scoring.evaluate (validation; test with a frozen calibration)  [done]
 tests/                       # pytest unit tests                                                  [done for the above]
-server/app.py                # FastAPI app: POST /api/score, recorded samples (python -m server.app)  [prototype]
+server/app.py                # FastAPI app: POST /api/score, recorded samples, attempt recording (python -m server.app)  [prototype]
 web/                         # static front end with MediaPipe Tasks JS (index.html, app.js)  [prototype]
 notebooks/                   # Kaggle notebooks (planned)
 ```
@@ -443,7 +686,9 @@ python scripts/check_openfs.py --openfs-dir data/openfs/fingerspelling_fsboard_r
     --metadata-dir <fsboard root> --shards <shard> ... --plot hands.png
 ```
 
-Build the processed splits. This takes about 6 minutes and 1.3 GB of RAM, and writes `data/processed/{train,validation,test}.npz` plus `vocab.json`:
+Build the processed splits. This takes about 6 minutes and writes `data/processed/{train,validation,test}.npz` plus `vocab.json`.
+Loading the OpenFS train file needs about 8 GB of RAM (its right-hand array alone is 4.85 GB).
+On a smaller machine, build only `--splits validation test` (about 1 minute): that is all evaluation, the robustness checks and the demo need.
 
 ```bash
 python -m fingercoach.data.build --openfs-dir data/openfs/fingerspelling_fsboard_raw \
@@ -501,11 +746,80 @@ python -m fingercoach.evaluate --checkpoint conv=runs/kaggle/conv-30ep/run/best.
 # validation signers and reports on the other half (CPU, ~5 min)
 python -m fingercoach.scoring.evaluate --checkpoint runs/kaggle/conformer-30ep/run/best.pt \
     --out runs/kaggle/conformer-30ep/scoring
+python scripts/fetch_web_assets.py   # optional, once: MediaPipe copies in web/vendor/, so the demo runs offline
 python -m server.app        # open http://localhost:8000 in Chrome or Safari
 ```
 
-`results/*.json` summaries are committed. Per-clip predictions (`*.predictions.csv`) and checkpoints are not.
-The demo defaults to `runs/kaggle/conformer-30ep/`, so teammates need that folder: `run/best.pt` and `scoring/calibration.json`.
+### Remaining experiments (runbook)
+
+Run these in order.
+Step 1 needs a Kaggle account that can read the processed dataset (see [Getting the processed data](#getting-the-processed-data-team)); the rest runs on a laptop CPU.
+
+```bash
+# 1. GPU runs on Kaggle, about 3 GPU-hours: model B, its streaming variant, augmentation ablation (seed 0)
+export KAGGLE_USERNAME=<you>
+scripts/kaggle_remaining.sh all          # add --dataset <you>/<slug> to use your own copy of data/processed
+scripts/kaggle_remaining.sh seeds        # seeds 1 and 2, if an augmentation mode looks better
+
+# 2. scoring for model B: fits temperature, calibrator and letter threshold on half the validation signers
+python -m fingercoach.scoring.evaluate --checkpoint runs/kaggle/bigru-30ep-lr1e-3/run/best.pt \
+    --out runs/kaggle/bigru-30ep-lr1e-3/scoring
+
+# 3. recognition: conv, A, B and B streaming on the full validation split, paired signer bootstrap
+python -m fingercoach.evaluate --checkpoint conv=runs/kaggle/conv-30ep/run/best.pt \
+    --checkpoint A=runs/kaggle/conformer-30ep/run/best.pt --checkpoint B=runs/kaggle/bigru-30ep-lr1e-3/run/best.pt \
+    --checkpoint B-stream=runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt --out results/recognition-val.json
+
+# 3b. augmentation ablation: training summary, then the seed-0 checkpoints on the full validation split
+python scripts/summarize_runs.py "runs/kaggle/aug-*" --out results/augmentation-ablation.json
+python -m fingercoach.evaluate --checkpoint none=runs/kaggle/aug-none-s0/run/best.pt \
+    --checkpoint spatial=runs/kaggle/aug-spatial-s0/run/best.pt \
+    --checkpoint temporal=runs/kaggle/aug-temporal-s0/run/best.pt \
+    --checkpoint combined=runs/kaggle/aug-combined-s0/run/best.pt --out results/augmentation-val.json
+
+# 3c. error analysis per model: per-letter P/R/F1, confusion matrix, look-alike pairs, double letters, signers
+python -m fingercoach.error_analysis --predictions results/recognition-val.predictions.csv --model B \
+    --out results/errors-val-B.json --plot results/confusion-val-B.png       # repeat with --model A
+
+# 4. robustness: signing speed 0.5-1.5x, camera at 15 and 24 fps (letters-only phrases, evaluation signers)
+python -m fingercoach.robustness --run A=runs/kaggle/conformer-30ep --run B=runs/kaggle/bigru-30ep-lr1e-3 \
+    --out results/robustness-val.json
+
+# 5. train/deploy mismatch: 300 validation clips re-tracked with HandLandmarker (about 1.5 h on a laptop CPU)
+python scripts/handlandmarker_check.py extract --clips 300
+python scripts/handlandmarker_check.py compare --run A=runs/kaggle/conformer-30ep \
+    --run B=runs/kaggle/bigru-30ep-lr1e-3 --out results/handlandmarker-val.json
+
+# 6. efficiency: parameters, ONNX size, CPU latency
+python scripts/benchmark.py --checkpoint A=runs/kaggle/conformer-30ep/run/best.pt \
+    --checkpoint B=runs/kaggle/bigru-30ep-lr1e-3/run/best.pt --out results/benchmark.json
+
+# 7. webcam sanity check: spell a few dozen words, some with a deliberate mistake, then rescore
+python -m server.app --record-dir data/webcam
+python scripts/webcam_check.py --run A=runs/kaggle/conformer-30ep --run B=runs/kaggle/bigru-30ep-lr1e-3 \
+    --out results/webcam-check.json
+
+# 8. deploy (server/README.md)
+python scripts/deploy_space.py --run runs/kaggle/<chosen run> --space <user>/fingercoach --push
+
+# 9. final report, once: test split with the chosen models and their frozen validation calibration
+python -m fingercoach.evaluate --split test --final --checkpoint conv=runs/kaggle/conv-30ep/run/best.pt \
+    --checkpoint A=runs/kaggle/conformer-30ep/run/best.pt --checkpoint B-noaug=runs/kaggle/bigru-30ep-lr1e-3/run/best.pt \
+    --checkpoint B=runs/kaggle/bigru-30ep-lr1e-3-temporal/run/best.pt \
+    --checkpoint B-stream=runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt --out results/recognition-test.json
+for run in conformer-30ep bigru-30ep-lr1e-3-temporal; do   # copied to results/scoring-test-{A,B}.json
+  python -m fingercoach.scoring.evaluate --split test --final --checkpoint runs/kaggle/$run/run/best.pt \
+      --calibration runs/kaggle/$run/scoring/calibration.json --out runs/kaggle/$run/scoring-test
+done
+```
+
+`results/*.json` summaries are committed. Per-clip predictions (`*.predictions.csv`) are not.
+The two 30-epoch runs are committed under `runs/kaggle/` (`runs/` is gitignored, so they were added with `git add -f`):
+- `conformer-30ep/` (model A) and `conv-30ep/` (conv baseline).
+- Each has `run/best.pt` (weights, with the model config and alphabet), `run/config.json`, `run/metrics.jsonl` (per-epoch curves), `run/val_report.json`, `scoring/calibration.json` and `scoring/report.json`.
+- `last.pt`, logs and other runs stay local.
+
+The demo defaults to `runs/kaggle/conformer-30ep/`, so it runs from a fresh clone.
 
 Pass another model with `--checkpoint` and `--calibration`; see [server/README.md](server/README.md) for options and the API.
 

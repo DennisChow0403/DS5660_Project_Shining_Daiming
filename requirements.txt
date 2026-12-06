@@ -1,3 +1,7 @@
+# Python 3.10+ (server/app.py uses `X | None` annotations).
+# Intel Macs: PyTorch stops at 2.2.2 there, which needs numpy<2:  pip install "torch==2.2.2" "numpy<2"
+# and install MediaPipe with --only-binary=:all: (otherwise pip compiles sentencepiece for an hour).
+
 # Data inspection (scripts/inspect_fsboard.py)
 numpy
 pandas
@@ -13,3 +17,11 @@ torch
 fastapi
 uvicorn[standard]
 httpx        # FastAPI TestClient in tests/test_server.py
+
+# Experiments and deployment
+onnx                     # fingercoach.export, scripts/benchmark.py
+onnxruntime
+mediapipe                # scripts/handlandmarker_check.py
+opencv-python-headless
+kaggle                   # scripts/kaggle_run.py
+huggingface_hub          # scripts/deploy_space.py
