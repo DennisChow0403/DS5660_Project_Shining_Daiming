@@ -19,7 +19,7 @@ It is not a sign-language translator, and fingerspelling is only one small part 
 - [x] Local demo prototype ([server/](server/), [web/](web/)): webcam practice with MediaPipe in the browser, plus recorded validation samples. Run `python -m server.app` and open http://localhost:8000.
 - [x] Model A (Conformer-lite, 3.2M parameters), 30 epochs on a Kaggle T4 (42 min). On the full validation split: **CER 4.25%** [3.19, 5.35], against 6.10% for the conv baseline trained the same way. The paired difference, −1.86 points [−2.20, −1.55], favours model A in every signer bootstrap sample. See [Results so far](#results-so-far). The demo now uses model A.
 - [x] Model B (BiGRU, 3.05M parameters) and its causal streaming variant (2.98M), with tests (Shining). Trained on Kaggle T4s (30 epochs, about 30 minutes each); lr 1e-3 chosen on validation. The final B adds temporal augmentation: full validation **CER 4.73%** [3.61, 5.90] (5.21% without), 0.48 points [0.35, 0.63] behind model A in a paired comparison (conv baseline: 6.10%). The streaming variant (CER 7.38%) drives a live preview in the demo (`--preview-checkpoint`). Error analysis per letter, double letters and signers. See [Results so far](#results-so-far).
-- [x] Experiment tooling, ready to run once checkpoints exist: robustness to signing speed and camera fps (`fingercoach.robustness`), HandLandmarker re-extraction (`scripts/handlandmarker_check.py`), ONNX export and latency (`scripts/benchmark.py`), webcam attempt recording and rescoring (`scripts/webcam_check.py`), test-split scoring with a frozen calibration. See the [runbook](#remaining-experiments-runbook).
+- [x] Experiment tooling, all run except the webcam check (results below): robustness to signing speed and camera fps (`fingercoach.robustness`), HandLandmarker re-extraction (`scripts/handlandmarker_check.py`), ONNX export and latency (`scripts/benchmark.py`), webcam attempt recording and rescoring (`scripts/webcam_check.py`), test-split scoring with a frozen calibration. See the [runbook](#remaining-experiments-runbook).
 - [x] Hugging Face Space packaging (`scripts/deploy_space.py`, `deploy/huggingface/`); not published yet.
 - [x] Paired comparison of conv, A, B and B streaming on the full validation split; error analysis for all four; robustness to signing speed and camera fps; HandLandmarker vs training landmarks with both models. See [Results so far](#results-so-far).
 - [x] Final test-split evaluation, run once: CER 4.20% for model A, 4.57% for model B (final), 5.91% for the conv baseline; see [Test split](#test-split-final-models-run-once).
@@ -494,6 +494,7 @@ Letter level: localizing the mistake.
 #### Error analysis
 
 Command: `python -m fingercoach.error_analysis --letters-only` on the full-validation transcripts (2,349 phrases of letters and spaces, 30,609 letters).
+Model B here is the lr 1e-3 run without augmentation, not the final B; the error analysis was not rerun for the final B.
 Results:
 - Reports: `results/errors-val-<model>.json` for [A](results/errors-val-A.json), [B](results/errors-val-B.json), [conv](results/errors-val-conv.json) and [B streaming](results/errors-val-B-stream.json).
 - Confusion matrices: [A](results/confusion-val-A.png), [B](results/confusion-val-B.png), [conv](results/confusion-val-conv.png), [B streaming](results/confusion-val-B-stream.png).
@@ -534,7 +535,7 @@ Results:
 - **Temporal augmentation is what helps.** It lowers CER by about 1 point (11% relative), in every signer resample. Spatial augmentation changes nothing, alone or on top of temporal: combined vs temporal is −0.04 points [−0.21, +0.14].
 - **It works as a regularizer.** Without it, validation loss bottoms out at epoch 6 and then rises while training loss keeps falling. With it, the minimum moves to epoch 11–12 and the final validation loss is 0.41 instead of 0.53.
 - **Spatial augmentation is probably redundant with preprocessing.** Coordinates are already wrist-centered and divided by palm size, which removes most of what small rotations and scalings vary. Its strengths are untuned, so this is a result for these settings only.
-- **Caveats.** One training seed per mode, so the intervals cover signer variation but not run-to-run variation. Seeds 1 and 2 (`kaggle_remaining.sh seeds`) would measure that. The conv baseline on a 20k subset is a proxy: models A and B were trained without augmentation, and retraining them with temporal augmentation is the obvious next step.
+- **Caveats.** One training seed per mode, so the intervals cover signer variation but not run-to-run variation. Seeds 1 and 2 (`kaggle_remaining.sh seeds`) would measure that. The conv baseline on a 20k subset is a proxy. The gain carries over to model B: retrained with temporal augmentation (the final B), it improves by 0.48 points on validation and 0.57 on test. Model A was not retrained with augmentation.
 
 #### Robustness: signing speed and camera frame rate
 
@@ -580,7 +581,7 @@ CER [95% CI] (signer bootstrap); in parentheses, word AUROC and the share of cor
 
 - **Augmentation helps more as conditions get harder.** The gap between `none` and `combined` grows from 1.3 points on original clips to 2.9–3.0 points at 0.5× and 1.5×. Training only saw 0.8–1.2×, yet the benefit extends beyond that range.
 - **The relative loss shrinks too.** At 1.5× CER rises by 51% without augmentation, and by 40% with combined augmentation.
-- These are point estimates; each model's signer interval is about ±2 points, and the robustness script does not pair models. Whether the gain carries over to models A and B needs them retrained with temporal augmentation.
+- These are point estimates; each model's signer interval is about ±2 points, and the robustness script does not pair models. Model B confirms it: with temporal augmentation it is more robust in every condition (final B in the table above). Model A was not retrained with augmentation.
 
 #### Train/deploy mismatch: HandLandmarker vs training landmarks
 
@@ -608,6 +609,7 @@ CER [95% CI] (signer bootstrap); in parentheses, word AUROC and the share of cor
 | B (lr 1e-3) | web app (HandLandmarker) | 7.45% [4.7, 9.9] | 48.8% | 0.938 | 0.929 | 81.4 | 8.7% |
 
 - **Switching trackers costs nothing measurable.** CER, word AUROC and letter F1 move by less than the interval width, and not consistently in one direction.
+- Model B here is the lr 1e-3 run without augmentation; the final B was not run on these clips.
 - The webcam check covers what this does not: lighting, distance and camera angle of a real webcam.
 
 #### Efficiency

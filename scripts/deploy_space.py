@@ -32,6 +32,8 @@ def assemble(args):
         shutil.rmtree(out)
     for pattern in ("fingercoach/**/*.py", "server/*.py", "web/*"):
         for path in glob.glob(os.path.join(ROOT, pattern), recursive=True):
+            if not os.path.isfile(path):  # e.g. web/vendor/: the Space loads MediaPipe from the CDNs
+                continue
             dest = os.path.join(out, os.path.relpath(path, ROOT))
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(path, dest)
