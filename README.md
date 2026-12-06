@@ -636,7 +636,7 @@ Command: `python scripts/benchmark.py --untrained`; results in [results/benchmar
 | Open | https://dennischow0403.github.io/fingercoach/ | `python -m server.app`, then http://localhost:8000 |
 | Recognizer and scorer run | in the browser (ONNX Runtime Web, WebAssembly) | in the local Python server (PyTorch) |
 | Sent over the network | nothing | hand landmarks, to localhost only |
-| Recorded samples tab | hidden (the clips are not published) | yes, from `data/processed/validation.npz` |
+| Recorded samples tab | 24 validation clips, hand landmarks only (`model/samples.json`, 2 MB) | the same 24 clips, from `data/processed/validation.npz` |
 
 Both use the same front end ([web/](web/)), model A for scoring and model B's streaming variant for the live preview.
 
@@ -661,12 +661,12 @@ GitHub Pages only serves files, so the page does the server's work itself:
 **Rebuild and publish.**
 
 ```bash
-python scripts/build_pages.py --out ~/Personal_website/DennisChow0403.github.io/fingercoach   # exports and checks the ONNX models
+python scripts/build_pages.py --samples --out ~/Personal_website/DennisChow0403.github.io/fingercoach   # exports and checks the ONNX models
 cd ~/Personal_website/DennisChow0403.github.io && git add fingercoach && git commit -m "Update FingerCoach" && git push
 ```
 
 `python scripts/build_pages.py` alone builds into `build/pages/`; try that with `python -m http.server -d build/pages 8001`.
-`--samples` adds the recorded samples. They derive from OpenFS (non-commercial research use), so decide as a team before publishing them.
+`--samples` adds the recorded samples, and the published site has them. They are hand landmarks only (no video, no face) and derive from OpenFS, whose licence allows non-commercial research use; the site is a non-commercial course demo.
 
 ## Repository layout
 
