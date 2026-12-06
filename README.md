@@ -814,12 +814,18 @@ done
 ```
 
 `results/*.json` summaries are committed. Per-clip predictions (`*.predictions.csv`) are not.
-The two 30-epoch runs are committed under `runs/kaggle/` (`runs/` is gitignored, so they were added with `git add -f`):
+The final runs are committed under `runs/kaggle/` (`runs/` is gitignored, so they were added with `git add -f`):
 - `conformer-30ep/` (model A) and `conv-30ep/` (conv baseline).
+- `bigru-30ep-lr1e-3-temporal/` (model B, final), `bigru-30ep-lr1e-3/` (model B without augmentation, used in the analyses above) and `bigru-stream-30ep-lr1e-3/` (streaming B, the demo's live preview).
 - Each has `run/best.pt` (weights, with the model config and alphabet), `run/config.json`, `run/metrics.jsonl` (per-epoch curves), `run/val_report.json`, `scoring/calibration.json` and `scoring/report.json`.
 - `last.pt`, logs and other runs stay local.
 
-The demo defaults to `runs/kaggle/conformer-30ep/`, so it runs from a fresh clone.
+The demo defaults to `runs/kaggle/conformer-30ep/`, so it runs from a fresh clone. For the presentation setup (model A scoring, live preview from streaming B, no internet needed):
+
+```bash
+python scripts/fetch_web_assets.py     # once, with internet
+python -m server.app --preview-checkpoint runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt
+```
 
 Pass another model with `--checkpoint` and `--calibration`; see [server/README.md](server/README.md) for options and the API.
 
