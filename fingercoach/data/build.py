@@ -76,18 +76,21 @@ def main():
     ap.add_argument("--downsample", type=int, default=2, help="largest model time stride to stay CTC-feasible for")
     ap.add_argument("--max-frames-per-char", type=float, default=40)
     ap.add_argument("--limit", type=int, default=0, help="only process the first N clips per split (debugging)")
+    ap.add_argument("--splits", nargs="*", default=list(fsboard.SPLITS),
+                    help="splits to build (vocab.json needs train; loading train takes about 8 GB of RAM)")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
     meta = fsboard.load_metadata(args.metadata_dir)
     labels = {}
-    for split in fsboard.SPLITS:
+    for split in args.splits:
         start = time.time()
         labels[split] = build_split(split, args, meta)
         print(f"  {time.time() - start:.0f} s")
-    tokens = fsboard.save_vocab(os.path.join(args.out, "vocab.json"), labels["train"])
-    unseen = set("".join(labels["validation"] + labels["test"])) - set(tokens)
-    print(f"vocab: {len(tokens)} tokens incl. blank; val/test characters missing from train: {sorted(unseen)}")
+    if "train" in labels:
+        tokens = fsboard.save_vocab(os.path.join(args.out, "vocab.json"), labels["train"])
+        unseen = set("".join(labels.get("validation", []) + labels.get("test", []))) - set(tokens)
+        print(f"vocab: {len(tokens)} tokens incl. blank; val/test characters missing from train: {sorted(unseen)}")
 
 
 if __name__ == "__main__":

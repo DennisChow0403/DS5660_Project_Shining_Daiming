@@ -1,0 +1,198 @@
+{
+  "group_by": "augmentation",
+  "groups": {
+    "none": {
+      "runs": [
+        "aug-none-s0"
+      ],
+      "seeds": [
+        0
+      ],
+      "val_cer": [
+        0.0906,
+        null
+      ],
+      "val_exact": [
+        0.3407,
+        null
+      ],
+      "letters_only_cer": [
+        0.10172182195628282,
+        null
+      ],
+      "best_epoch": [
+        27.0,
+        null
+      ],
+      "diff_vs_none": null,
+      "diff_vs_none_per_seed": [],
+      "train_minutes": [
+        3.501666666666665,
+        null
+      ],
+      "max_memory_gb": [
+        0.56,
+        null
+      ]
+    },
+    "combined": {
+      "runs": [
+        "aug-combined-s0"
+      ],
+      "seeds": [
+        0
+      ],
+      "val_cer": [
+        0.0808,
+        null
+      ],
+      "val_exact": [
+        0.3793,
+        null
+      ],
+      "letters_only_cer": [
+        0.08425937232873366,
+        null
+      ],
+      "best_epoch": [
+        23.0,
+        null
+      ],
+      "diff_vs_none": [
+        -0.009800000000000003,
+        null
+      ],
+      "diff_vs_none_per_seed": [
+        -0.009800000000000003
+      ],
+      "train_minutes": [
+        4.921666666666666,
+        null
+      ],
+      "max_memory_gb": [
+        0.55,
+        null
+      ]
+    },
+    "spatial": {
+      "runs": [
+        "aug-spatial-s0"
+      ],
+      "seeds": [
+        0
+      ],
+      "val_cer": [
+        0.09,
+        null
+      ],
+      "val_exact": [
+        0.3467,
+        null
+      ],
+      "letters_only_cer": [
+        0.09818048601782879,
+        null
+      ],
+      "best_epoch": [
+        22.0,
+        null
+      ],
+      "diff_vs_none": [
+        -0.0006000000000000033,
+        null
+      ],
+      "diff_vs_none_per_seed": [
+        -0.0006000000000000033
+      ],
+      "train_minutes": [
+        4.03,
+        null
+      ],
+      "max_memory_gb": [
+        0.56,
+        null
+      ]
+    },
+    "temporal": {
+      "runs": [
+        "aug-temporal-s0"
+      ],
+      "seeds": [
+        0
+      ],
+      "val_cer": [
+        0.0811,
+        null
+      ],
+      "val_exact": [
+        0.378,
+        null
+      ],
+      "letters_only_cer": [
+        0.08841128342899011,
+        null
+      ],
+      "best_epoch": [
+        18.0,
+        null
+      ],
+      "diff_vs_none": [
+        -0.009499999999999995,
+        null
+      ],
+      "diff_vs_none_per_seed": [
+        -0.009499999999999995
+      ],
+      "train_minutes": [
+        3.9549999999999983,
+        null
+      ],
+      "max_memory_gb": [
+        0.55,
+        null
+      ]
+    }
+  },
+  "runs": {
+    "aug-combined-s0": {
+      "name": "aug-combined-s0",
+      "best_epoch": 23,
+      "epochs": 30,
+      "val_cer": 0.0808,
+      "val_exact": 0.3793,
+      "letters_only_cer": 0.08425937232873366,
+      "train_minutes": 4.921666666666666,
+      "max_memory_gb": 0.55
+    },
+    "aug-none-s0": {
+      "name": "aug-none-s0",
+      "best_epoch": 27,
+      "epochs": 30,
+      "val_cer": 0.0906,
+      "val_exact": 0.3407,
+      "letters_only_cer": 0.10172182195628282,
+      "train_minutes": 3.501666666666665,
+      "max_memory_gb": 0.56
+    },
+    "aug-spatial-s0": {
+      "name": "aug-spatial-s0",
+      "best_epoch": 22,
+      "epochs": 30,
+      "val_cer": 0.09,
+      "val_exact": 0.3467,
+      "letters_only_cer": 0.09818048601782879,
+      "train_minutes": 4.03,
+      "max_memory_gb": 0.56
+    },
+    "aug-temporal-s0": {
+      "name": "aug-temporal-s0",
+      "best_epoch": 18,
+      "epochs": 30,
+      "val_cer": 0.0811,
+      "val_exact": 0.378,
+      "letters_only_cer": 0.08841128342899011,
+      "train_minutes": 3.9549999999999983,
+      "max_memory_gb": 0.55
+    }
+  }
+}

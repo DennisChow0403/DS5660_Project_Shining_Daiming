@@ -23,6 +23,10 @@ decode-and-compare baseline (greedy transcript vs target):
 
 Writes calibration.json (`LogisticCalibrator.load`, with the temperature and
 thresholds in `info`), report.json and examples.txt.
+
+Final report: `--split test --final --calibration <validation run>/calibration.json`
+freezes the temperature, thresholds and calibrator fitted on validation and
+reports on every eligible test clip (all test signers); nothing is fitted.
 """
 import argparse
 import collections
@@ -84,6 +88,33 @@ def diff_flags(target, hyp):
         else:
             j -= 1
     return flags
+
+
+def attempt_rows(clips, indices, log_probs, tokens, seed, calibration_signers=()):
+    """Score each clip's correct attempt and one synthetic wrong attempt per kind.
+
+    clips: dicts with label and signer; indices: their positions in the split
+    (with `seed`, they fix the random mistakes, so every model and condition
+    gets the same attempts); log_probs: already tempered. Returns (rows,
+    Counter of attempts too short to score, by kind).
+    """
+    rows, too_short = [], collections.Counter()
+    for index, clip, lp in zip(indices, clips, log_probs):
+        label = clip["label"]
+        clip_rng = np.random.default_rng([seed, index])
+        attempts = [Attempt("correct", label)] + [a for k in KINDS if (a := perturb(label, k, clip_rng))]
+        half = "calibration" if clip["signer"] in calibration_signers else "evaluation"
+        for a in attempts:
+            r = score(lp, a.target, tokens, temperature=1.0)  # already tempered
+            if not r["ok"]:
+                too_short[a.kind] += 1
+                continue
+            rows.append(dict(clip=int(index), signer=clip["signer"], half=half, kind=a.kind, label=label,
+                             target=a.target, errors=set(a.errors), looks_like=a.looks_like, decoded=r["decoded"],
+                             features=r["features"],
+                             letters=[{k: x[k] for k in ("char", "conf", "sub_margin", "del_margin", "looks_like")}
+                                      for x in r["letters"]]))
+    return rows, too_short
 
 
 def detection(is_error, error_score):
@@ -183,7 +214,11 @@ def render(r, prob, status):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--checkpoint", required=True)
-    ap.add_argument("--data", default="data/processed", help="folder with validation.npz")
+    ap.add_argument("--data", default="data/processed", help="folder with validation.npz (and test.npz)")
+    ap.add_argument("--split", default="validation", choices=("validation", "test"))
+    ap.add_argument("--final", action="store_true", help="required for --split test")
+    ap.add_argument("--calibration", help="frozen calibration.json from a validation run: score every eligible clip "
+                    "with its temperature, thresholds and calibrator instead of fitting them (required for test)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-clips", type=int, default=0, help="random subset of the eligible clips (0 = all)")
     ap.add_argument("--unclear-below", type=float, default=UNCLEAR_BELOW)
@@ -191,71 +226,74 @@ def main():
                     help='"auto" fits it by likelihood on the calibration signers; or a number (1 = none)')
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    if args.split == "test" and not (args.final and args.calibration):
+        ap.error("the test split is for the final report only: pass --final and a frozen --calibration")
+    frozen = cal.LogisticCalibrator.load(args.calibration) if args.calibration else None
+    if frozen is not None:
+        args.unclear_below = frozen.info.get("unclear_below", args.unclear_below)
     start = time.time()
     rng = np.random.default_rng(args.seed)
 
     model, tokens, config = load_model(args.checkpoint)
     scorer = Scorer(model, tokens)
-    split = fsboard.ProcessedSplit(os.path.join(args.data, "validation.npz"))
+    split = fsboard.ProcessedSplit(os.path.join(args.data, f"{args.split}.npz"))
     labels, signers, sensitive = (split.data[k] for k in ("labels", "signers", "sensitive"))
     keep = [i for i in range(len(split)) if PHRASE.fullmatch(str(labels[i])) and not sensitive[i]]
     if args.max_clips and args.max_clips < len(keep):
         keep = sorted(rng.choice(keep, args.max_clips, replace=False).tolist())
     order = rng.permutation(sorted(set(signers[keep].tolist())))
-    calibration_signers = set(order[:len(order) // 2].tolist())
+    if frozen is None:
+        calibration_signers = set(order[:len(order) // 2].tolist())
+    else:  # nothing is fitted; on validation, still report only the signers the frozen calibration did not use
+        calibration_signers = set(frozen.info.get("calibration_signers", [])) if args.split == "validation" else set()
     clips = [split[i] for i in keep]
     log_probs = scorer.log_probs([c["landmarks"] for c in clips])
     nll_curve = None
-    if args.temperature == "auto":
+    if frozen is not None:
+        temperature = frozen.info.get("temperature", 1.0)
+    elif args.temperature == "auto":
         fit = [i for i, c in enumerate(clips) if c["signer"] in calibration_signers]
         temperature, nll_curve = fit_temperature([log_probs[i] for i in fit], [clips[i]["label"] for i in fit], tokens)
     else:
         temperature = float(args.temperature)
     log_probs = [temper(lp, temperature) for lp in log_probs]
 
-    rows, too_short = [], collections.Counter()
-    for i, (clip, lp) in enumerate(zip(clips, log_probs)):
-        label = clip["label"]
-        clip_rng = np.random.default_rng([args.seed, keep[i]])
-        attempts = [Attempt("correct", label)] + [a for k in KINDS if (a := perturb(label, k, clip_rng))]
-        half = "calibration" if clip["signer"] in calibration_signers else "evaluation"
-        for a in attempts:
-            r = score(lp, a.target, tokens, temperature=1.0)  # already tempered
-            if not r["ok"]:
-                too_short[a.kind] += 1
-                continue
-            rows.append(dict(clip=int(keep[i]), signer=clip["signer"], half=half, kind=a.kind, label=label,
-                             target=a.target, errors=set(a.errors), looks_like=a.looks_like, decoded=r["decoded"],
-                             features=r["features"],
-                             letters=[{k: x[k] for k in ("char", "conf", "sub_margin", "del_margin", "looks_like")}
-                                      for x in r["letters"]]))
+    rows, too_short = attempt_rows(clips, keep, log_probs, tokens, args.seed, calibration_signers)
     scored = time.time() - start
     fit_rows = [r for r in rows if r["half"] == "calibration"]
     eval_rows = [r for r in rows if r["half"] == "evaluation"]
 
-    # Letter flag threshold: best localization F1 on the calibration signers.
-    sweep_fit = {t: letter_level(fit_rows, scorer_flags(t, args.unclear_below))["f1"] for t in FLAG_GRID}
-    flag_below = max(FLAG_GRID, key=sweep_fit.get)
+    if frozen is None:
+        # Letter flag threshold: best localization F1 on the calibration signers.
+        sweep_fit = {t: letter_level(fit_rows, scorer_flags(t, args.unclear_below))["f1"] for t in FLAG_GRID}
+        flag_below = max(FLAG_GRID, key=sweep_fit.get)
+    else:
+        sweep_fit, flag_below = None, frozen.info["flag_below"]
 
     def weights(subset):
         """Each clip's correct attempt weighs 1 and its wrong attempts 1 in total (a 50% prior)."""
         wrong = collections.Counter(r["clip"] for r in subset if r["kind"] != "correct")
         return np.array([1.0 if r["kind"] == "correct" else 1.0 / wrong[r["clip"]] for r in subset])
 
-    calibrator = cal.LogisticCalibrator.fit(
-        [r["features"] for r in fit_rows], [r["kind"] == "correct" for r in fit_rows], sample_weight=weights(fit_rows),
-        info=dict(temperature=temperature, flag_below=flag_below, unclear_below=args.unclear_below,
-                  checkpoint=args.checkpoint,
-                  calibration_signers=sorted(calibration_signers),
-                  note="P(correct) with equal weight on correct and wrong attempts (50% prior)"))
     os.makedirs(args.out, exist_ok=True)
-    calibrator.save(os.path.join(args.out, "calibration.json"))
+    if frozen is None:
+        calibrator = cal.LogisticCalibrator.fit(
+            [r["features"] for r in fit_rows], [r["kind"] == "correct" for r in fit_rows],
+            sample_weight=weights(fit_rows),
+            info=dict(temperature=temperature, flag_below=flag_below, unclear_below=args.unclear_below,
+                      checkpoint=args.checkpoint,
+                      calibration_signers=sorted(calibration_signers),
+                      note="P(correct) with equal weight on correct and wrong attempts (50% prior)"))
+        calibrator.save(os.path.join(args.out, "calibration.json"))
+    else:
+        calibrator = frozen
 
     prob = calibrator.prob([r["features"] for r in eval_rows])
     correct = np.array([r["kind"] == "correct" for r in eval_rows])
     w = weights(eval_rows)
     report = dict(
-        checkpoint=args.checkpoint, model=config["model"], seed=args.seed, temperature=temperature,
+        checkpoint=args.checkpoint, model=config["model"], split=args.split, frozen_calibration=args.calibration,
+        seed=args.seed, temperature=temperature,
         nll_per_char_by_temperature=nll_curve,
         clips=dict(eligible=len(keep), calibration=sum(r["kind"] == "correct" for r in fit_rows),
                    evaluation=int(correct.sum()), unscorable_too_short=dict(too_short)),

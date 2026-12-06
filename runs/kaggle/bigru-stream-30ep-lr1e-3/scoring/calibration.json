@@ -1,0 +1,35 @@
+{
+  "features": [
+    "ll_per_char",
+    "min_log_conf"
+  ],
+  "weights": [
+    0.28938779869647385,
+    1.7963366719802079
+  ],
+  "bias": -1.0973336495927803,
+  "mean": [
+    -1.0353928170277478,
+    -7.177911414894855
+  ],
+  "std": [
+    0.6982719752087989,
+    4.46753819160294
+  ],
+  "info": {
+    "temperature": 1.8,
+    "flag_below": 0.005,
+    "unclear_below": 0.8,
+    "checkpoint": "runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt",
+    "calibration_signers": [
+      "001e",
+      "28d4",
+      "2b19",
+      "4e6b",
+      "a459",
+      "c6e5",
+      "d516"
+    ],
+    "note": "P(correct) with equal weight on correct and wrong attempts (50% prior)"
+  }
+}

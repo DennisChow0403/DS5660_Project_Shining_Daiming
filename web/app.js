@@ -1,13 +1,20 @@
 // FingerCoach front end: MediaPipe HandLandmarker in the browser, scoring on the local server.
 // Only hand landmarks are sent (POST /api/score); the video never leaves the page.
-import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+// MediaPipe comes from web/vendor/ when `python scripts/fetch_web_assets.py` has put local copies there
+// (the demo then needs no internet), otherwise from the CDNs.
+const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";  // version: see scripts/fetch_web_assets.py
+const VENDOR = "/static/vendor";
+const OFFLINE = await fetch(`${VENDOR}/hand_landmarker.task`, { method: "HEAD" }).then((r) => r.ok, () => false);
+const { FilesetResolver, HandLandmarker } = await import(`${OFFLINE ? VENDOR : CDN}/vision_bundle.mjs`);
 
-const VISION_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const HAND_MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const VISION_WASM = `${OFFLINE ? VENDOR : CDN}/wasm`;
+const HAND_MODEL = OFFLINE ? `${VENDOR}/hand_landmarker.task`
+  : "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const BONES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
   [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
 const WORDS = ["hello", "cat", "dog", "book", "water", "family", "school", "pizza", "quiz", "maria", "james", "kevin"];
 const MAX_SECONDS = 20;
+const PREVIEW_MS = 500;  // live preview: send the frames so far this often while recording
 const COLORS = { live: "#8fb3ff", rec: "#ff8a80", ok: "#5fcf8e", unclear: "#f0b955", bad: "#f07b72", all: "#8fb3ff" };
 const REASONS = {
   no_hand: "No hand was detected. Keep your signing hand inside the frame and try again.",
@@ -18,7 +25,8 @@ const REASONS = {
 const $ = (id) => document.getElementById(id);
 const video = $("video");
 const state = { mode: "webcam", landmarker: null, recording: false, counting: false, frames: [], recStart: 0,
-  target: "", lastVideoTime: -1, samples: null, sampleId: null, result: null, handSeen: null };
+  target: "", lastVideoTime: -1, samples: null, sampleId: null, result: null, handSeen: null,
+  preview: false, previewBusy: false, lastPreview: 0 };
 
 // ---------- helpers ----------
 
@@ -132,6 +140,7 @@ function onFrame() {
       const handedness = (res.handedness || res.handednesses)?.[0]?.[0]?.categoryName ?? null;
       state.frames.push({ t, landmarks: pixels, handedness });
       $("recTime").textContent = t.toFixed(1);
+      maybePreview(now);
       if (t > MAX_SECONDS) stopRecording();
     }
     if (!state.recording && Boolean(hand) !== state.handSeen) {
@@ -151,6 +160,17 @@ function drawLive(pixels, w, h) {
 
 // ---------- recording ----------
 
+// Live preview (server started with --preview-checkpoint): what the streaming model reads so far.
+function maybePreview(now) {
+  if (!state.preview || state.previewBusy || now - state.lastPreview < PREVIEW_MS) return;
+  state.previewBusy = true;
+  state.lastPreview = now;
+  api("/api/preview", { frames: state.frames.slice() })
+    .then((r) => { if (state.recording) $("preview").textContent = r.text ? r.text.toUpperCase().slice(-18) : "…"; })
+    .catch(() => {})
+    .finally(() => { state.previewBusy = false; });
+}
+
 async function startRecording() {
   const target = cleanTarget($("target").value);
   if (!target) return showError("Type a word or name using letters a–z (up to 30 characters).");
@@ -168,6 +188,7 @@ async function startRecording() {
   state.recording = true;
   $("cameraNote").textContent = `Spell “${target.toUpperCase()}”`;
   $("recBadge").hidden = false;
+  if (state.preview) Object.assign($("preview"), { hidden: false, textContent: "…" });
   Object.assign($("recordBtn"), { disabled: false, textContent: "Stop and score" });
   $("recordBtn").classList.add("recording");
 }
@@ -177,6 +198,7 @@ async function stopRecording() {
   state.recording = false;
   state.handSeen = null;
   $("recBadge").hidden = true;
+  $("preview").hidden = true;
   $("recordBtn").classList.remove("recording");
   Object.assign($("recordBtn"), { disabled: true, textContent: "Scoring…" });
   try {
@@ -326,6 +348,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 api("/api/info").then((info) => {
+  state.preview = Boolean(info.preview);
   const params = info.params ? `${(info.params / 1e6).toFixed(2)}M parameters` : "";
   $("modelInfo").textContent = `Model: ${info.model}${params ? ", " + params : ""}${info.epochs ? `, ${info.epochs} epochs` : ""}.`;
 }).catch(() => {});

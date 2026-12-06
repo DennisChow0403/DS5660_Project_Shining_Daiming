@@ -68,6 +68,16 @@ for mode in none spatial temporal combined; do
 done
 ```
 
+On Kaggle, `scripts/kaggle_remaining.sh ablation` queues the same four runs
+(seed 0) as `aug-<mode>-s0`, and `scripts/kaggle_remaining.sh seeds` adds seeds 1
+and 2; outputs go to `runs/kaggle/aug-<mode>-s<seed>/run/`.
+
+`python scripts/summarize_runs.py "runs/kaggle/aug-*"` then prints one row per
+mode (mean ± sd over seeds, and the CER difference to `none` paired by seed). For
+the final comparison, evaluate the checkpoints on the full validation split
+with signer-bootstrap intervals (`python -m fingercoach.evaluate`, see the
+README runbook).
+
 Use the same data, model, subset sizes, epochs, and seeds for all modes. Start
 with a short smoke run, then the subset experiment above. Compare the best
 validation CER, exact match, training time, and peak GPU memory in the run
@@ -88,3 +98,13 @@ The tests cover nonmutation, dtype/shape, reproducibility, geometry, temporal
 speed/detection gaps/frame drops, repeated-label CTC limits, batch budgets,
 validation isolation, and multi-worker consistency. Synthetic training checks
 establish pipeline behavior, not real-data recognition gains.
+
+## Results (seed 0)
+
+On the full validation split (12,015 clips, signer bootstrap), temporal
+augmentation lowers the conv baseline's CER from 9.16% to 8.17%, a paired
+difference of −0.98 points [−1.31, −0.69]. Spatial augmentation changes nothing
+(0.00 points [−0.12, +0.10]), and combined is indistinguishable from temporal
+(−0.04 points [−0.21, +0.14]). Details, loss curves
+and caveats: README, "Augmentation ablation"; numbers in
+`results/augmentation-ablation.json` and `results/augmentation-val.json`.

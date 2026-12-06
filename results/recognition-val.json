@@ -9,7 +9,7 @@
       "overall": {
         "n": 12015,
         "cer": 0.061029099655709095,
-        "cer_mean": 0.061848086119143955,
+        "cer_mean": 0.06184808611914394,
         "exact": 0.4891385767790262,
         "cer_ci95": [
           0.048941934547987835,
@@ -30,7 +30,7 @@
         "dpan-addresses-urls-numbers": {
           "n": 12015,
           "cer": 0.061029099655709095,
-          "cer_mean": 0.061848086119143955,
+          "cer_mean": 0.06184808611914394,
           "exact": 0.4891385767790262
         }
       },
@@ -40,9 +40,9 @@
       "params": 932604,
       "epochs": 30,
       "augmentation": "none",
-      "cpu_seconds": 649.1
+      "cpu_seconds": 68.1
     },
-    "conformer": {
+    "A": {
       "overall": {
         "n": 12015,
         "cer": 0.04247040513134934,
@@ -77,17 +77,133 @@
       "params": 3164028,
       "epochs": 30,
       "augmentation": "none",
-      "cpu_seconds": 1042.3
+      "cpu_seconds": 179.9
+    },
+    "B": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.05206810357024949,
+        "cer_mean": 0.053048775437283834,
+        "exact": 0.5570536828963796,
+        "cer_ci95": [
+          0.03982906520987899,
+          0.0646761086091958
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.07116217516843118,
+        "cer_mean": 0.07086787994075065,
+        "exact": 0.5074499787143465,
+        "cer_ci95": [
+          0.053783592658551566,
+          0.08799379946060006
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.05206810357024949,
+          "cer_mean": 0.053048775437283834,
+          "exact": 0.5570536828963796
+        }
+      },
+      "checkpoint": "runs/kaggle/bigru-30ep-lr1e-3/run/best.pt",
+      "model": "bigru",
+      "model_args": {},
+      "params": 3051900,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 164.9
+    },
+    "B-stream": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.07381974248927038,
+        "cer_mean": 0.07542540913555179,
+        "exact": 0.4214731585518102,
+        "cer_ci95": [
+          0.059864889787576855,
+          0.08740056119405733
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.09441169393647739,
+        "cer_mean": 0.09311368789483146,
+        "exact": 0.38143891017454234,
+        "cer_ci95": [
+          0.07481492505049332,
+          0.11322556613454293
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.07381974248927038,
+          "cer_mean": 0.07542540913555179,
+          "exact": 0.4214731585518102
+        }
+      },
+      "checkpoint": "runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt",
+      "model": "bigru",
+      "model_args": {
+        "bidirectional": false
+      },
+      "params": 2980220,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 134.3
     }
   },
   "paired": {
-    "conv - conformer": {
+    "conv - A": {
       "cer_difference": 0.018558694524359758,
       "ci95": [
         0.01547993640761755,
         0.022042133700700073
       ],
       "share_of_samples_where_first_is_better": 0.0
+    },
+    "conv - B": {
+      "cer_difference": 0.008960996085459604,
+      "ci95": [
+        0.006086936526115158,
+        0.011971604284602005
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    },
+    "conv - B-stream": {
+      "cer_difference": -0.012790642833561287,
+      "ci95": [
+        -0.015846484136807375,
+        -0.009472133545809672
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "A - B": {
+      "cer_difference": -0.009597698438900154,
+      "ci95": [
+        -0.01163394170993162,
+        -0.007428665567671909
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "A - B-stream": {
+      "cer_difference": -0.031349337357921045,
+      "ci95": [
+        -0.035997158224537196,
+        -0.027003091961576072
+      ],
+      "share_of_samples_where_first_is_better": 1.0
+    },
+    "B - B-stream": {
+      "cer_difference": -0.02175163891902089,
+      "ci95": [
+        -0.02514184492798208,
+        -0.018815021721713107
+      ],
+      "share_of_samples_where_first_is_better": 1.0
     }
   }
 }

@@ -1,0 +1,207 @@
+{
+  "split": "validation",
+  "clips": 12015,
+  "signers": 15,
+  "bootstrap_rounds": 2000,
+  "note": "CER is corpus-level (total edits / total characters); intervals resample signers",
+  "models": {
+    "none": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.09155779842475122,
+        "cer_mean": 0.09175157811791125,
+        "exact": 0.33533083645443196,
+        "cer_ci95": [
+          0.0742990162918807,
+          0.10806326179807249
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.10878849855630414,
+        "cer_mean": 0.10862838114298043,
+        "exact": 0.3111962537249894,
+        "cer_ci95": [
+          0.08738155751302765,
+          0.1291248969538225
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.09155779842475122,
+          "cer_mean": 0.09175157811791125,
+          "exact": 0.33533083645443196
+        }
+      },
+      "checkpoint": "runs/kaggle/aug-none-s0/run/best.pt",
+      "model": "conv",
+      "model_args": {},
+      "params": 932604,
+      "epochs": 30,
+      "augmentation": "none",
+      "cpu_seconds": 34.4
+    },
+    "spatial": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.09157194736593878,
+        "cer_mean": 0.09171787034137133,
+        "exact": 0.33974198918019144,
+        "cer_ci95": [
+          0.07461793435850961,
+          0.10769763724209067
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.10821703561116458,
+        "cer_mean": 0.10816286338551559,
+        "exact": 0.32098765432098764,
+        "cer_ci95": [
+          0.08754102868398182,
+          0.12826751779250503
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.09157194736593878,
+          "cer_mean": 0.09171787034137133,
+          "exact": 0.33974198918019144
+        }
+      },
+      "checkpoint": "runs/kaggle/aug-spatial-s0/run/best.pt",
+      "model": "conv",
+      "model_args": {},
+      "params": 932604,
+      "epochs": 30,
+      "augmentation": "spatial",
+      "cpu_seconds": 41.3
+    },
+    "temporal": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.08173843324057917,
+        "cer_mean": 0.08194870162525031,
+        "exact": 0.3761131918435289,
+        "cer_ci95": [
+          0.06695534386209143,
+          0.09609294633223621
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.09750962463907603,
+        "cer_mean": 0.09742399580518211,
+        "exact": 0.3554704129416773,
+        "cer_ci95": [
+          0.07738418497283504,
+          0.11654468252373601
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.08173843324057917,
+          "cer_mean": 0.08194870162525031,
+          "exact": 0.3761131918435289
+        }
+      },
+      "checkpoint": "runs/kaggle/aug-temporal-s0/run/best.pt",
+      "model": "conv",
+      "model_args": {},
+      "params": 932604,
+      "epochs": 30,
+      "augmentation": "temporal",
+      "cpu_seconds": 43.6
+    },
+    "combined": {
+      "overall": {
+        "n": 12015,
+        "cer": 0.08129509975003538,
+        "cer_mean": 0.08142480816184462,
+        "exact": 0.38451935081148564,
+        "cer_ci95": [
+          0.06640723394024756,
+          0.09566157020538406
+        ]
+      },
+      "letters_only": {
+        "n": 2349,
+        "cer": 0.09567492781520694,
+        "cer_mean": 0.09526653128460305,
+        "exact": 0.3665389527458493,
+        "cer_ci95": [
+          0.07519256503051573,
+          0.11550970433641226
+        ]
+      },
+      "groups": {
+        "dpan-addresses-urls-numbers": {
+          "n": 12015,
+          "cer": 0.08129509975003538,
+          "cer_mean": 0.08142480816184462,
+          "exact": 0.38451935081148564
+        }
+      },
+      "checkpoint": "runs/kaggle/aug-combined-s0/run/best.pt",
+      "model": "conv",
+      "model_args": {},
+      "params": 932604,
+      "epochs": 30,
+      "augmentation": "combined",
+      "cpu_seconds": 44.1
+    }
+  },
+  "paired": {
+    "none - spatial": {
+      "cer_difference": -1.4148941187563935e-05,
+      "ci95": [
+        -0.001045405087495317,
+        0.0011649925183413307
+      ],
+      "share_of_samples_where_first_is_better": 0.513
+    },
+    "none - temporal": {
+      "cer_difference": 0.00981936518417205,
+      "ci95": [
+        0.0068878338767033405,
+        0.013147820732805458
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    },
+    "none - combined": {
+      "cer_difference": 0.01026269867471584,
+      "ci95": [
+        0.007046495135555945,
+        0.013603155434542647
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    },
+    "spatial - temporal": {
+      "cer_difference": 0.009833514125359613,
+      "ci95": [
+        0.0072121370270062666,
+        0.012817508630801366
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    },
+    "spatial - combined": {
+      "cer_difference": 0.010276847615903403,
+      "ci95": [
+        0.0073939893220983065,
+        0.013015992061005116
+      ],
+      "share_of_samples_where_first_is_better": 0.0
+    },
+    "temporal - combined": {
+      "cer_difference": 0.00044333349054379023,
+      "ci95": [
+        -0.0014072342683500733,
+        0.002090267412325777
+      ],
+      "share_of_samples_where_first_is_better": 0.301
+    }
+  }
+}

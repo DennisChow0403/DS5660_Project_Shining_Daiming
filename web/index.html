@@ -25,6 +25,7 @@
         <video id="video" playsinline muted></video>
         <canvas id="overlay"></canvas>
         <div class="badge" id="recBadge" hidden>● REC <span id="recTime">0.0</span> s</div>
+        <div class="preview" id="preview" hidden title="What the streaming model reads so far"></div>
         <div class="countdown" id="countdown" hidden></div>
         <div class="camera-note" id="cameraNote">Starting camera and hand tracker…</div>
       </div>
@@ -32,7 +33,7 @@
         <canvas id="sampleCanvas"></canvas>
         <div class="camera-note small">Hand landmarks of a Deaf signer from the FSboard validation set (no video, no face).</div>
       </div>
-      <p class="privacy">Video stays in your browser. Only 21 hand points per frame are sent to the local server.</p>
+      <p class="privacy">Video stays in your browser. Only 21 hand points per frame are sent to the server.</p>
     </section>
 
     <section class="panel">

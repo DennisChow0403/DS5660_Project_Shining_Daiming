@@ -5,13 +5,19 @@
 The browser runs MediaPipe HandLandmarker and sends hand landmarks only, never
 video. The server runs the same preprocessing as training, the CTC recognizer
 and the practice-mode scorer. If data/processed/validation.npz is present,
-a few validation clips are offered as recorded samples. See server/README.md
-for the API.
+a few validation clips are offered as recorded samples (or from a small file
+written by --export-samples, for a deployment without the dataset). With
+--record-dir, every webcam attempt (target, landmarks, result) is saved for the
+webcam sanity check. With --preview-checkpoint (model B's streaming variant),
+the page shows what the model reads while the learner is still spelling.
+See server/README.md for the API.
 """
 import argparse
+import json
 import os
 import re
 import time
+import uuid
 
 import numpy as np
 import torch
@@ -46,6 +52,10 @@ class ScoreRequest(BaseModel):
 
 class SampleScoreRequest(BaseModel):
     target: str
+
+
+class PreviewRequest(BaseModel):
+    frames: list[Frame] = Field(max_length=MAX_FRAMES)
 
 
 def clean_target(text):
@@ -107,10 +117,39 @@ def load_samples(scorer, data_dir, count=24, misread=6, seed=0):
     return [dict(label=c["label"], landmarks=c["landmarks"], times=c["times"] - c["times"][0]) for c in picked]
 
 
-def create_app(scorer, samples=(), info=None):
+def save_samples(samples, path):
+    """Write recorded samples to a small npz (landmarks float16), for a deployment without the dataset."""
+    lengths = [len(s["times"]) for s in samples]
+    np.savez_compressed(path, labels=np.array([s["label"] for s in samples]),
+                        offsets=np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64),
+                        landmarks=np.concatenate([s["landmarks"] for s in samples]).astype(np.float16),
+                        times=np.concatenate([s["times"] for s in samples]).astype(np.float32))
+
+
+def read_samples(path):
+    with np.load(path) as f:
+        o = f["offsets"]
+        return [dict(label=str(f["labels"][i]), landmarks=f["landmarks"][o[i]:o[i + 1]].astype(np.float32),
+                     times=f["times"][o[i]:o[i + 1]]) for i in range(len(o) - 1)]
+
+
+def create_app(scorer, samples=(), info=None, record_dir=None, preview=None):
+    """preview: a Scorer whose model reads the frames so far during recording (POST /api/preview)."""
     app = FastAPI(title="FingerCoach")
     samples = list(samples)
-    info = dict(info or {}, samples=len(samples), stride=scorer.stride)
+    info = dict(info or {}, samples=len(samples), stride=scorer.stride, preview=preview is not None)
+    if record_dir:
+        os.makedirs(record_dir, exist_ok=True)
+
+    def record(req, result):
+        """Save one webcam attempt: landmarks only, for the webcam sanity check (python scripts/webcam_check.py)."""
+        name = time.strftime("%Y%m%d-%H%M%S") + f"-{result['target'].replace(' ', '_')}-{uuid.uuid4().hex[:6]}"
+        keep = ("ok", "reason", "target", "score", "decoded", "features", "frames", "hand_frames", "fps", "mirrored")
+        with open(os.path.join(record_dir, name + ".json"), "w") as f:
+            json.dump(dict(target=result["target"], frames=[fr.model_dump() for fr in req.frames],
+                           result={k: result.get(k) for k in keep},
+                           letters=[{k: x.get(k) for k in ("char", "conf", "status", "looks_like")}
+                                    for x in result.get("letters", [])]), f)
 
     def run(landmarks, times, target, extra):
         start = time.perf_counter()
@@ -130,8 +169,25 @@ def create_app(scorer, samples=(), info=None):
         reason = check_quality(len(req.frames), num_hand, target, scorer.stride)
         clip = None if reason else preprocess.normalize_clip(hands, fps=fps, hand=label)
         if clip is None:
-            return dict(ok=False, reason=reason or "no_hand", target=target, score=None, letters=[], **extra)
-        return run(clip.landmarks, clip.times, target, dict(extra, mirrored=clip.mirrored))
+            result = dict(ok=False, reason=reason or "no_hand", target=target, score=None, letters=[], **extra)
+        else:
+            result = run(clip.landmarks, clip.times, target, dict(extra, mirrored=clip.mirrored))
+        if record_dir:
+            record(req, result)
+        return result
+
+    @app.post("/api/preview")
+    def preview_attempt(req: PreviewRequest):
+        """Greedy transcript of the frames so far: the live preview while recording."""
+        if preview is None:
+            raise HTTPException(404, "No preview model: start the server with --preview-checkpoint.")
+        hands, label, fps, num_hand = frames_to_hands(req.frames)
+        clip = preprocess.normalize_clip(hands, fps=fps, hand=label) if num_hand else None
+        if clip is None:
+            return dict(text="", hand_frames=num_hand)
+        log_probs = preview.log_probs([clip.landmarks])[0]
+        return dict(text=greedy_decode(log_probs[None], np.array([len(log_probs)]), preview.tokens)[0],
+                    hand_frames=num_hand)
 
     @app.get("/api/samples")
     def list_samples():
@@ -166,8 +222,13 @@ def main():
     ap.add_argument("--calibration", default=os.path.join(RUN, "scoring", "calibration.json"),
                     help="from python -m fingercoach.scoring.evaluate")
     ap.add_argument("--data", default=os.path.join(ROOT, "data", "processed"), help="for the recorded samples")
+    ap.add_argument("--samples", help="recorded samples from --export-samples instead of the validation split")
+    ap.add_argument("--export-samples", metavar="PATH", help="write the recorded samples to PATH and exit")
+    ap.add_argument("--record-dir", help="save every webcam attempt (landmarks, result) here as JSON")
+    ap.add_argument("--preview-checkpoint", help="model for the live preview while recording "
+                    "(model B's streaming variant, e.g. runs/kaggle/bigru-stream-30ep-lr1e-3/run/best.pt)")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     args = ap.parse_args()
 
     import uvicorn
@@ -180,10 +241,24 @@ def main():
     epoch = torch.load(args.checkpoint, map_location="cpu", weights_only=False).get("epoch")
     info = dict(model=config["model"], params=config.get("params"), epochs=epoch,
                 flag_below=calibrator.info.get("flag_below") if calibrator else None)
-    samples = load_samples(scorer, args.data)
+    if args.samples:
+        samples = read_samples(args.samples) if os.path.exists(args.samples) else []
+    else:
+        samples = load_samples(scorer, args.data)
+    if args.export_samples:
+        save_samples(samples, args.export_samples)
+        print(f"wrote {len(samples)} samples to {args.export_samples}")
+        return
     print(f"Model {config['model']} ({config.get('params')} parameters), {len(samples)} recorded samples. "
-          f"Open http://{'localhost' if args.host == '127.0.0.1' else args.host}:{args.port}")
-    uvicorn.run(create_app(scorer, samples, info), host=args.host, port=args.port, log_level="warning")
+          f"Open http://{'localhost' if args.host == '127.0.0.1' else args.host}:{args.port}"
+          + (f". Recording attempts to {args.record_dir}" if args.record_dir else ""))
+    preview = None
+    if args.preview_checkpoint:
+        preview_model, preview_tokens, preview_config = load_model(args.preview_checkpoint)
+        preview = Scorer(preview_model, preview_tokens)
+        info["preview_model"] = preview_config["model"]
+    uvicorn.run(create_app(scorer, samples, info, args.record_dir, preview), host=args.host, port=args.port,
+                log_level="warning")
 
 
 if __name__ == "__main__":

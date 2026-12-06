@@ -1,10 +1,12 @@
-"""Model registry: conv baseline, model A ("conformer"); model B ("bigru") will register here."""
+"""Model registry: conv baseline, model A ("conformer"), model B ("bigru"; its streaming
+variant is "bigru" with model_args {"bidirectional": false})."""
 import torch
 
+from .bigru import GRUCTC
 from .conformer import ConformerCTC
 from .conv import ConvCTC
 
-MODELS = {"conv": ConvCTC, "conformer": ConformerCTC}
+MODELS = {"conv": ConvCTC, "conformer": ConformerCTC, "bigru": GRUCTC}
 
 
 def build_model(name, num_features, vocab_size, **kwargs):

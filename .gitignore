@@ -32,3 +32,6 @@ access_token
 
 # Per-clip predictions (large; summaries in results/*.json are committed)
 results/*.predictions.csv
+
+# MediaPipe copies for offline demos (scripts/fetch_web_assets.py)
+web/vendor/
