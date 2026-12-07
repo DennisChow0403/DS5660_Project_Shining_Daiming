@@ -158,29 +158,81 @@ def k(n):
     return f"{n / 1e6:.2f} M" if n >= 1e6 else f"{n / 1e3:.1f} K"
 
 
-def draw(ex):
-    T, S, D, V = ex["frames"], ex["steps"], ex["dim"], ex["vocab"]
-    hd, par = D // ex["heads"], ex["params"]
-    fps = (T - 1) / ex["times"][-1]
-    svg = Svg(W, H)
+# ---- building blocks, shared with scripts/draw_model_b.py
 
-    # ---- title and legend
-    svg.text(60, 58, "Model A: Conformer-lite CTC recognizer", size=30, weight=700)
-    svg.text(60, 92, f"Tensor shapes for one validation clip, “{ex['label']}”: {T} frames ({ex['times'][-1]:.1f} s "
-                     f"at {fps:.0f} fps) → {S} output steps · {par['total']:,} parameters", size=17, fill=INK2)
-    legend = [("linear", "Linear"), ("conv", "Convolution"), ("attn", "Attention"), ("ff", "Feed-forward"),
-              ("op", "Norm, mask, data op")]
+AX, AW, BH = 60, 350, 58  # forward-pass column: x, box width, box height
+
+
+def header(svg, title, subtitle, legend, sections):
+    """Title, subtitle, colour legend (top right) and the three column headings."""
+    svg.text(60, 58, title, size=30, weight=700)
+    svg.text(60, 92, subtitle, size=17, fill=INK2)
     x = 1940
     for kind, name in reversed(legend):
         x -= len(name) * 7.6 + 46
         svg.rect(x, 64, 16, 16, fill=fill_of(kind), stroke=HUES[kind], sw=1.3, rx=4)
         svg.text(x + 24, 77, name, size=14, fill=INK2)
-    for x, s in [(60, "FORWARD PASS"), (620, "ZOOM: ONE CONFORMER BLOCK"), (1190, "ZOOM: EACH SUB-LAYER")]:
+    for x, s in zip((60, 620, 1190), sections):
         svg.text(x, 136, s, size=13, weight=700, fill=MUTED, spacing=1.2)
 
-    # ---- column A: the forward pass
-    ax, aw, bh = 60, 350, 58
+
+def forward_column(svg, stages, code_label):
+    """Left column: nine stages (title, detail, kind, parameters, output shape). Returns each box's y."""
+    ax, aw, bh = AX, AW, BH
     cx = ax + aw // 2
+    gaps = [40, 92, 40, 40, 40, 40, 40, 40]
+    ys = [172]
+    for g in gaps:
+        ys.append(ys[-1] + bh + g)
+    svg.rect(40, ys[0] - 22, 550, ys[1] + bh + 14 - (ys[0] - 22), stroke=MUTED, sw=1.2, rx=12, dash="6 5")
+    svg.rect(40, ys[2] - 22, 550, ys[8] + bh + 14 - (ys[2] - 22), stroke=MUTED, sw=1.2, rx=12, dash="6 5")
+    for y, s in [(ys[0] - 22, "preprocess.py · NumPy"), (ys[2] - 22, code_label)]:
+        svg.rect(cx + 8, y - 10, len(s) * 7.4 + 16, 20, fill="#ffffff", rx=0)  # right of the arrow
+        svg.text(cx + 16, y + 5, s, size=13, weight=700, fill=MUTED)
+    for i, (title, detail, kind, n, shape) in enumerate(stages):
+        y = ys[i]
+        svg.rect(ax, y, aw, bh, fill=fill_of(kind), stroke=HUES[kind], sw=2 if kind == "block" else 1.5)
+        svg.text(ax + 16, y + 25, title, size=17, weight=700)
+        if n:
+            svg.text(ax + aw - 14, y + 25, k(n), size=14, fill=MUTED, anchor="end")
+        svg.text(ax + 16, y + 46, detail, size=14, fill=INK2)
+        end = ys[i + 1] if i + 1 < len(ys) else 1124
+        svg.line(cx, y + bh, cx, end, arrow=True)
+        label_y = y + bh + (40 if i == 1 else 25) if i + 1 < len(ys) else y + bh + 38
+        svg.text(cx + 14, label_y, shape, size=14, mono=True, fill=INK2)
+    return ys
+
+
+def subpanels(svg, panels):
+    """Right column: four panels (name, kind, parameters, chips spec, notes[, code label, default "class <name>"])."""
+    cx0, cw, ch, cg = 1190, 760, 219, 18
+    for i, panel in enumerate(panels):
+        name, kind, n, spec, notes = panel[:5]
+        code = panel[5] if len(panel) > 5 else "class " + name
+        y = 150 + i * (ch + cg)
+        svg.rect(cx0, y, cw, ch, fill=PLANE, stroke=RULE, sw=1.2, rx=12)
+        svg.rect(cx0 + 20, y + 22, 15, 15, fill=fill_of(kind), stroke=HUES[kind], sw=1.3, rx=4)
+        svg.text(cx0 + 44, y + 35, [(name, {"font_weight": 700}),
+                                    ("   " + code, {"font_family": MONO, "font_size": 13, "fill": MUTED})], size=18)
+        svg.text(cx0 + cw - 20, y + 35, n, size=14, fill=MUTED, anchor="end")
+        chips(svg, cx0 + 20, y + 56, cw - 40, 70, spec)
+        for j, s in enumerate(notes):
+            svg.text(cx0 + 20, y + 156 + 22 * j, s, size=14, fill=INK2)
+
+
+def draw(ex):
+    T, S, D, V = ex["frames"], ex["steps"], ex["dim"], ex["vocab"]
+    hd, par = D // ex["heads"], ex["params"]
+    fps = (T - 1) / ex["times"][-1]
+    svg = Svg(W, H)
+    header(svg, "Model A: Conformer-lite CTC recognizer",
+           f"Tensor shapes for one validation clip, “{ex['label']}”: {T} frames ({ex['times'][-1]:.1f} s "
+           f"at {fps:.0f} fps) → {S} output steps · {par['total']:,} parameters",
+           [("linear", "Linear"), ("conv", "Convolution"), ("attn", "Attention"), ("ff", "Feed-forward"),
+            ("op", "Norm, mask, data op")],
+           ["FORWARD PASS", "ZOOM: ONE CONFORMER BLOCK", "ZOOM: EACH SUB-LAYER"])
+
+    # ---- column A: the forward pass
     stages = [
         ("Hand landmarks", "MediaPipe, 21 × (x, y), in palm units", "op", None, f"[{T}, 21, 2]"),
         ("featurize", "vs. wrist 40 + wrist 2 + frame deltas 42", "op", None, f"[1, {T}, 84]"),
@@ -195,33 +247,14 @@ def draw(ex):
         (f"Linear {D} → {V} + log_softmax", f"CTC head: blank + {V - 1} characters", "linear", par["head"],
          f"[1, {S}, {V}] log-probs"),
     ]
-    gaps = [40, 92, 40, 40, 40, 40, 40, 40]
-    ys = [172]
-    for g in gaps:
-        ys.append(ys[-1] + bh + g)
-    svg.rect(40, ys[0] - 22, 550, ys[1] + bh + 14 - (ys[0] - 22), stroke=MUTED, sw=1.2, rx=12, dash="6 5")
-    svg.rect(40, ys[2] - 22, 550, ys[8] + bh + 14 - (ys[2] - 22), stroke=MUTED, sw=1.2, rx=12, dash="6 5")
-    for y, s in [(ys[0] - 22, "preprocess.py · NumPy"), (ys[2] - 22, "ConformerCTC.forward · PyTorch")]:
-        svg.rect(cx + 8, y - 10, len(s) * 7.4 + 16, 20, fill="#ffffff", rx=0)  # right of the arrow
-        svg.text(cx + 16, y + 5, s, size=13, weight=700, fill=MUTED)
-    for i, (title, detail, kind, n, shape) in enumerate(stages):
-        y = ys[i]
-        svg.rect(ax, y, aw, bh, fill=fill_of(kind), stroke=HUES[kind], sw=2 if kind == "block" else 1.5)
-        svg.text(ax + 16, y + 25, title, size=17, weight=700)
-        if n:
-            svg.text(ax + aw - 14, y + 25, k(n), size=14, fill=MUTED, anchor="end")
-        svg.text(ax + 16, y + 46, detail, size=14, fill=INK2)
-        end = ys[i + 1] if i + 1 < len(ys) else 1124
-        svg.line(cx, y + bh, cx, end, arrow=True)
-        label_y = y + bh + (40 if i == 1 else 25) if i + 1 < len(ys) else y + bh + 38
-        svg.text(cx + 14, label_y, shape, size=14, mono=True, fill=INK2)
+    ys = forward_column(svg, stages, "ConformerCTC.forward · PyTorch")
 
     # ---- column B: one Conformer block
     bx, by, bw, bhh = 620, 150, 530, 930
     svg.rect(bx, by, bw, bhh, fill=PLANE, stroke=RULE, sw=1.2, rx=12)
     seven = ys[7]
-    svg.line(ax + aw, seven, bx, by, color=MUTED, sw=1.1, dash="5 4")
-    svg.line(ax + aw, seven + bh, bx, by + bhh, color=MUTED, sw=1.1, dash="5 4")
+    svg.line(AX + AW, seven, bx, by, color=MUTED, sw=1.1, dash="5 4")
+    svg.line(AX + AW, seven + BH, bx, by + bhh, color=MUTED, sw=1.1, dash="5 4")
     svg.text(bx + 22, by + 38, "Conformer block", size=20, weight=700)
     svg.text(bx + bw - 22, by + 38, f"{par['block']:,} parameters each", size=14, fill=MUTED, anchor="end")
     svg.text(bx + 22, by + 62, "class ConformerBlock", size=13, fill=MUTED, mono=True)
@@ -267,7 +300,6 @@ def draw(ex):
         svg.text(bx + 22, 1012 + 22 * j, s, size=14, fill=INK2)
 
     # ---- column C: inside each sub-layer
-    cx0, cw, ch, cg = 1190, 760, 219, 18
     panels = [
         ("FeedForward", "ff", f"{par['ff']:,} parameters, 2 per block",
          [(["LayerNorm"], "op", 1), (["Linear", f"{D} → {3 * D}"], "linear", 1), (["SiLU"], "act", 1),
@@ -297,18 +329,15 @@ def draw(ex):
          ["Used twice: at the full frame rate, then after subsampling.",
           "Conv and MLP share one residual; no gate and no second LayerNorm (compare ConvModule)."]),
     ]
-    for i, (name, kind, n, spec, notes) in enumerate(panels):
-        y = 150 + i * (ch + cg)
-        svg.rect(cx0, y, cw, ch, fill=PLANE, stroke=RULE, sw=1.2, rx=12)
-        svg.rect(cx0 + 20, y + 22, 15, 15, fill=fill_of(kind), stroke=HUES[kind], sw=1.3, rx=4)
-        svg.text(cx0 + 44, y + 35, [(name, {"font_weight": 700}),
-                                    ("   class " + name, {"font_family": MONO, "font_size": 13, "fill": MUTED})], size=18)
-        svg.text(cx0 + cw - 20, y + 35, n, size=14, fill=MUTED, anchor="end")
-        chips(svg, cx0 + 20, y + 56, cw - 40, 70, spec)
-        for j, s in enumerate(notes):
-            svg.text(cx0 + 20, y + 156 + 22 * j, s, size=14, fill=INK2)
+    subpanels(svg, panels)
+    decoded = output_panel(svg, ex, temperature=2)
+    return svg.render(), decoded
 
-    # ---- bottom: the example's output
+
+def output_panel(svg, ex, temperature):
+    """Bottom panel: per-step token probabilities for the example clip, the hand at each letter, the decode."""
+    S, V = ex["steps"], ex["vocab"]
+    fps = (ex["frames"] - 1) / ex["times"][-1]
     py0 = 1124
     svg.rect(40, py0, 1920, H - 36 - py0, fill=PLANE, stroke=RULE, sw=1.2, rx=12)
     svg.text(64, py0 + 36, [("Output for the example clip", {"font_weight": 700}),
@@ -370,14 +399,14 @@ def draw(ex):
     first = peaks[0][1] if peaks else 0
     notes = [["Mostly blank: CTC needs the", "letters in order, not where", "each one starts."],
              [f"Steps 0–{first - 1}: blank before the", "hand starts spelling."],
-             ["Peaks near 1.0: overconfident,", "so scoring divides the", "log-probs by T = 2 first."]]
+             ["Peaks near 1.0: overconfident,", "so scoring divides the", f"log-probs by T = {temperature:g} first."]]
     y = top + 100
     for note in notes:
         for j, s in enumerate(note):
             svg.text(nx, y, ("• " if j == 0 else "   ") + s, size=14, fill=INK2)
             y += 21
         y += 10
-    return svg.render(), decoded
+    return decoded
 
 
 def to_png(svg_path, png_path):
