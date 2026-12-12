@@ -18,6 +18,7 @@ __pycache__/
 
 # Course materials (not ours to publish)
 Final Project Instruction.pdf
+docs/Final Project Instruction.docx
 
 # Secrets
 .kaggle/
@@ -38,3 +39,6 @@ web/vendor/
 
 # Node tooling for scripts/web_parity.py
 tests/web/node_modules/
+
+# Individual report draft: kept local, not for the repository
+docs/report/
